@@ -397,6 +397,9 @@ step 8 (since 2026-11-27, David). What it takes:
    With `QEMU_GL=1`, QEMU's OpenGL renders on the VM's CPU with Mesa llvmpipe (`LIBGL_ALWAYS_SOFTWARE=1`, the default
    since 2026-11-29, David); `LIBGL_ALWAYS_SOFTWARE=0` renders on the VM's GPU (SVGA3D, step 2) instead. llvmpipe
    takes several of the VM's 8 cores while a GL application draws.
+   A host can make this Screen its boot default in `~/opticnerve-work/qemu-autostart.env`, which `qemu-autostart.sh`
+   reads: VMUbuntu24 has `QEMU_GL=${QEMU_GL-1}` there since 2026-11-29 (David), so QEMU's window shows the guest;
+   `QEMU_GL=0 ~/opticnerve-work/qemu-autostart.sh` starts it on the virtual display instead.
    `qemu-autostart.sh` runs it under KVM with `QEMU_BIN=/opt/qemu-10.1.2/bin/qemu-system-x86_64` when that exists, and
    passes `QEMU_GL` on. To boot with this Screen once: sync in the guest, `kill $(cat output/qemu.pid)`, then on the
    VM's desktop (or with its `DISPLAY`) `QEMU_GL=1 ~/opticnerve-work/qemu-autostart.sh`. The emulated-CPU line (UBUNTU24)
