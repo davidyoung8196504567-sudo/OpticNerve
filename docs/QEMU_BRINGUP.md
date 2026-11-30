@@ -394,6 +394,9 @@ step 8 (since 2026-11-27, David). What it takes:
    45 bits) and, with `QEMU_GL=1` only, the virtio GPU with OpenGL at 1920 x 1080
    (`-device virtio-vga-gl,xres=1920,yres=1080 -display sdl,gl=on`). Without `QEMU_GL=1` the guest gets a plain VGA
    card (`-vga std`) and no virtio GPU, so it has no `/dev/dri/card0` and `screen.sh` uses the virtual display.
+   With `QEMU_GL=1`, QEMU's OpenGL renders on the VM's CPU with Mesa llvmpipe (`LIBGL_ALWAYS_SOFTWARE=1`, the default
+   since 2026-11-29, David); `LIBGL_ALWAYS_SOFTWARE=0` renders on the VM's GPU (SVGA3D, step 2) instead. llvmpipe
+   takes several of the VM's 8 cores while a GL application draws.
    `qemu-autostart.sh` runs it under KVM with `QEMU_BIN=/opt/qemu-10.1.2/bin/qemu-system-x86_64` when that exists, and
    passes `QEMU_GL` on. To boot with this Screen once: sync in the guest, `kill $(cat output/qemu.pid)`, then on the
    VM's desktop (or with its `DISPLAY`) `QEMU_GL=1 ~/opticnerve-work/qemu-autostart.sh`. The emulated-CPU line (UBUNTU24)
