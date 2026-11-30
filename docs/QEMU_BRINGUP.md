@@ -400,6 +400,9 @@ step 8 (since 2026-11-27, David). What it takes:
    A host can make this Screen its boot default in `~/opticnerve-work/qemu-autostart.env`, which `qemu-autostart.sh`
    reads: VMUbuntu24 has `QEMU_GL=${QEMU_GL-1}` there since 2026-11-29 (David), so QEMU's window shows the guest;
    `QEMU_GL=0 ~/opticnerve-work/qemu-autostart.sh` starts it on the virtual display instead.
+   With `QEMU_GL=1` QEMU's window opens full screen (`-full-screen`; Ctrl+Alt+F leaves it): after a reboot of the
+   guest the virtio GPU takes the window's size, and a window beside the desktop's panels is smaller than the
+   1920 x 1080 the launcher panel needs.
    `qemu-autostart.sh` runs it under KVM with `QEMU_BIN=/opt/qemu-10.1.2/bin/qemu-system-x86_64` when that exists, and
    passes `QEMU_GL` on. To boot with this Screen once: sync in the guest, `kill $(cat output/qemu.pid)`, then on the
    VM's desktop (or with its `DISPLAY`) `QEMU_GL=1 ~/opticnerve-work/qemu-autostart.sh`. The emulated-CPU line (UBUNTU24)
