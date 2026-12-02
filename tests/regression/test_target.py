@@ -327,10 +327,35 @@ def test_switches_need_root(target):
             agent(f"{name} {before}", root=True)  # as found, should the refusal have failed
 
 
+# Blocks that other work added to post_startup.sh after the agent's line, each from its first line to its last
+# (docs/CONFIG_MANAGEMENT.md): the NVMe SSD, then the backup card's daily refresh. Anything else added fails the test.
+POST_STARTUP_BLOCKS = (
+    ("# NVMe SSD on the PCIe slot (2026-12-02).", "fi"),
+    ("# OpticNerve backup card (2026-12-02):",
+     "[ -f /data/opticnerve/backup/w7_backup_loop.sh ] && sh /data/opticnerve/backup/w7_backup_loop.sh >/dev/null 2>&1 &"),
+)
+
+
+def without_known_blocks(lines):
+    """lines without the POST_STARTUP_BLOCKS and without blank lines."""
+    out, i = [], 0
+    while i < len(lines):
+        for first, last in POST_STARTUP_BLOCKS:
+            if lines[i].startswith(first):
+                i = lines.index(last, i) + 1
+                break
+        else:
+            if lines[i].strip():
+                out.append(lines[i])
+            i += 1
+    return out
+
+
 def test_start_at_boot_hook(target):
-    """`opticnerve_deploy.py boot on`: the image's post_startup.sh differs from its backup by our two lines only, before
-    its last step, and still parses; boot.sh is root's, not writable by others, parses, and starts serve with the
-    password file, and the launcher panel before it. Skips when the agent does not start at boot. Changes nothing."""
+    """`opticnerve_deploy.py boot on`: the image's post_startup.sh differs from its backup by our two lines only (and
+    the POST_STARTUP_BLOCKS after them), before its last step, and still parses; boot.sh is root's, not writable by
+    others, parses, and starts serve with the password file, and the launcher panel before it. Skips when the agent
+    does not start at boot. Changes nothing."""
     post, backup, boot = "/system/etc/startup/post_startup.sh", "/system/etc/startup/post_startup.sh.orig-opticnerve", \
         "/data/opticnerve/etc/boot.sh"
     rc, out = pi_ssh(f"grep -c '^# OpticNerve agent at boot' {post}")
@@ -338,17 +363,20 @@ def test_start_at_boot_hook(target):
         pytest.skip("the agent does not start at boot (opticnerve_deploy.py boot on)")
     assert out.strip() == "1", out
     rc, out = pi_ssh(f"diff -u {backup} {post}")   # the image's diff is unified anyway
-    added = [l for l in out.splitlines() if l.startswith("+") and not l.startswith("+++")]
-    assert added == ["+# OpticNerve agent at boot (host/tools/opticnerve_deploy.py boot on|off)",
-                     f"+[ -x {boot} ] && {boot} &"], out
+    added = without_known_blocks([l[1:] for l in out.splitlines() if l.startswith("+") and not l.startswith("+++")])
+    assert added == ["# OpticNerve agent at boot (host/tools/opticnerve_deploy.py boot on|off)",
+                     f"[ -x {boot} ] && {boot} &"], out
     assert not [l for l in out.splitlines() if l.startswith("-") and not l.startswith("---")], out
-    rc, out = pi_ssh(f"grep -B1 '^echo Process count' {post} | head -1; sh -n {post} && echo parses; ls -l {boot}; "
+    rc, script = pi_ssh(f"cat {post}")
+    before_last = without_known_blocks(script.splitlines())
+    last = next(i for i, l in enumerate(before_last) if l.startswith("echo Process count"))
+    assert before_last[last - 1].startswith(f"[ -x {boot} ]"), script   # just before the image's last step
+    rc, out = pi_ssh(f"sh -n {post} && echo parses; ls -l {boot}; "
                      f"sh -n {boot} && echo parses; grep -c 'exec /data/opticnerve/bin/opticnerve serve "
                      f"-passfile=/data/opticnerve/etc/vncpasswd' {boot}")
     lines = out.splitlines()
-    assert lines[0].startswith(f"[ -x {boot} ]"), out   # just before the image's last step
-    assert lines[1] == "parses" and lines[3] == "parses" and lines[4] == "1", out
-    assert lines[2].startswith("-rwxr-xr-x") and " root root " in lines[2], out
+    assert lines[0] == "parses" and lines[2] == "parses" and lines[3] == "1", out
+    assert lines[1].startswith("-rwxr-xr-x") and " root root " in lines[1], out
     panel = ("cd / && LD_LIBRARY_PATH=/proc/boot:/system/lib:/system/lib/dll /data/opticnerve/bin/launch_panel -daemon "
              "< /dev/null >> /data/opticnerve/var/launch.log 2>&1) &")
     rc, out = pi_ssh(f"grep -n -e 'launch_panel; then$' -e 'launch_panel -daemon' -e '^cd / && exec ' {boot}")
