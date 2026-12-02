@@ -1,6 +1,6 @@
 # OpticNerve
 
-![OpticNerve: eyes and hands on any QNX 8.0 screen](docs/brand/opticnerve-banner-serious.png)
+![OpticNerve: eyes and hands on any QNX 8.0 screen](docs/brand/opticnerve-banner-logo.png)
 
 **Gives your test tools eyes and hands on any QNX 8.0 screen.**
 
