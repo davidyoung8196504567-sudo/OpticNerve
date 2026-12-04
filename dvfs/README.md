@@ -1,6 +1,6 @@
 # dvfsmgr-rpi5 and the Pi 5 power panel
 
-Sets the Raspberry Pi 5's ARM clock under QNX 8.0 among a table of levels, and shows it from a host.
+Sets the Raspberry Pi 5's ARM clock under QNX 8.0 among a table of levels, and shows it on a full-screen panel.
 
 | Part | Where it runs | What it does |
 |---|---|---|
