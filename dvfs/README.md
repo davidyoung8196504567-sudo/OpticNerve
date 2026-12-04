@@ -7,7 +7,7 @@ Sets the Raspberry Pi 5's ARM clock under QNX 8.0 among a table of levels, and s
 | `dvfsmgr-rpi5` | the Pi (root) | Serves QNX's DVFS requests (`<hw/dvfs_api.h>`) on `/dev/dvfs` and a key-value status on `/dev/dvfs_ext`. Samples clock, measured clock, core voltage, temperature, throttle word, fan and per-CPU load once a second; chooses a level; sets the clock through the firmware's mailbox tool (`/system/bin/vcmailbox`). |
 | `dvfsmgr.sh` | the Pi (root) | `start`, `stop`, `restore`, `status`. After any end of the manager it sets 1500 MHz. |
 | `dvfs_hold` | the Pi | A client: `-read [ext]`, `-status`, `-level N`, `-min N`, and `-serve` (line commands for the host panel). |
-| `host/dvfs_panel/dvfs_panel.py` | Windows, Ubuntu | The power panel: clock, voltage, temperature, fan, throttle, mode, CPU load and a two-minute graph; buttons for Auto and each level. `--sim` runs it against a simulated Pi. |
+| `power_panel` | the Pi (Screen) | The power panel, full screen, for the monitor or a VNC viewer: clock (set and measured), core voltage, temperature, fan, mode, throttle word, CPU load and a two-minute graph; a button for Auto and one for each level. A level set here is held by the panel and ends when it closes (the X in the title bar). |
 
 ## Behaviour
 
@@ -43,11 +43,6 @@ sudo sh /data/opticnerve/dvfs/bin/dvfsmgr.sh start        # or: start -l 2400,20
 sudo sh /data/opticnerve/dvfs/bin/dvfsmgr.sh stop
 ```
 
-On the host:
-
-```sh
-python host/dvfs_panel/dvfs_panel.py --sim                # no Pi needed
-python host/dvfs_panel/dvfs_panel.py --host 10.30.1.116   # SSH by key as qnxuser
-```
+The panel: `/data/opticnerve/dvfs/bin/power_panel [SECS]` as `qnxuser`, with the manager running.
 
 Setting a level from the panel needs a target user in the `mbox` group (as `qnxuser` is on the quick-start image).
