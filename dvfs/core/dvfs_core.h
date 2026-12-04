@@ -7,7 +7,7 @@
 #define DC_MAX_LEVELS 5
 #define DC_MAX_CLIENTS 16
 #define DC_MAX_CPUS 32
-#define DC_SAFE_MHZ 1500 /* the firmware's minimum: the lowest level is at most this, and every end sets it */
+#define DC_SAFE_MHZ 1500 /* the firmware's minimum: the lowest level is this, and every end sets it */
 #define DC_MAX_MHZ 2400  /* the firmware's maximum on this board */
 
 enum dc_mode { DC_AUTO = 0, DC_SEMI = 1, DC_MAN = 2 };
@@ -57,7 +57,7 @@ typedef struct {
 } dc_state;
 
 void dc_init(dc_state *s, const int *mhz, int n);
-/* Parses "2400,2000,1500" into mhz[] (highest first, at most DC_MAX_MHZ, the lowest at most DC_SAFE_MHZ); returns
+/* Parses "2400,2000,1500" into mhz[] (highest first, at most DC_MAX_MHZ, the lowest DC_SAFE_MHZ); returns
  * the count, or -1. */
 int dc_parse_levels(const char *text, int *mhz);
 

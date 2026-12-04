@@ -104,10 +104,11 @@ def dvfs(target, dvfs_build):
         assert wait_for(lambda: ext(work).get("sample", "0") != "0", 5), "no sample from the manager"
         yield work
     finally:
-        ssh(f"slay -f power_panel >/dev/null 2>&1; rs sh {work}/dvfsmgr.sh stop")
+        rc, stop = ssh(f"slay -f power_panel >/dev/null 2>&1; rs sh {work}/dvfsmgr.sh stop")
         hz = firmware_hz()
         ssh(f"rm -r {work}")
         assert hz == 1500000000, f"the clock was left at {hz} Hz"
+        assert rc == 0 and "stopped;" in stop, f"dvfsmgr.sh stop did not confirm 1500 MHz: {stop}"
 
 
 def test_dvfs_core_test(dvfs):
@@ -129,7 +130,8 @@ def test_status_texts_agree(dvfs):
     # the sample may move on between the three reads; mode and level do not at idle
     assert s["mode"] == ("0" if e["mode"] == "auto" else "1") and s["pwrlevl"] == e["level"], out
     assert f"* Level {e['level']}:" in d_txt and "Mode = Auto (0)" in d_txt, d_txt
-    assert int(s["freq"]) * 1000 == int(e["rate_hz"]) or abs(int(s["freq"]) * 1000 - int(e["rate_hz"])) < 1e6
+    assert abs(int(s["freq"]) * 1000 - int(e["rate_hz"])) < 1e6, out
+    assert int(s["volt"]) == int(e["volt_uv"]) or abs(int(s["volt"]) - int(e["volt_uv"])) < 20000, out
     assert re.search(r"^sample \d+$", d_txt, re.M) and e["firmware"] == "ok" and e["throttled"] == "0x0", out
 
 
@@ -220,6 +222,23 @@ def test_power_panel_click(dvfs):
         assert wait_for(lambda: ext(dvfs)["mode"] == "auto" and ext(dvfs)["controller_pid"] == "0", 4)
     finally:
         ssh("slay -f power_panel >/dev/null 2>&1")
+
+
+def test_thermal_cap(dvfs):
+    """DM: with the cap set below the temperature at idle (-t 30,25), only the lowest level is allowed: a held top
+    level is refused for temperature and the status says why. The manager is then started again as the module had it."""
+    rc, out = ssh(f"rs sh {dvfs}/dvfsmgr.sh stop && rs sh {dvfs}/dvfsmgr.sh start -l {','.join(map(str, LEVELS))} "
+                  f"-t 30,25")
+    assert rc == 0 and "started" in out, out
+    try:
+        assert wait_for(lambda: ext(dvfs).get("sample", "0") not in ("0", "1"), 5)
+        rc, out = ssh(f"(sleep 4) | {dvfs}/dvfs_hold -level 0 & sleep 2.5; {dvfs}/dvfs_hold -read ext; wait")
+        e = dict(l.split(" ", 1) for l in out.splitlines() if " " in l)
+        assert e["mode"] == "semi" and e["level"] == "3" and "temperature" in e["lowest_only"], out
+        assert int(e["rate_hz"]) == LEVELS[-1] * 1000000 and e["allowed_from"] == "3", out
+    finally:
+        rc, out = ssh(f"rs sh {dvfs}/dvfsmgr.sh stop && rs sh {dvfs}/dvfsmgr.sh start -l {','.join(map(str, LEVELS))}")
+        assert rc == 0 and "started" in out, out
 
 
 def test_restore_after_a_kill(dvfs):

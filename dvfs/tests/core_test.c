@@ -173,6 +173,7 @@ int main(void)
     CHECK(dc_parse_levels("2400,1500,", mhz) == -1 && dc_parse_levels("2400,1500x", mhz) == -1);
     CHECK(dc_parse_levels("2400,2000", mhz) == -1); /* the lowest must be at most 1500, the fallback */
     CHECK(dc_parse_levels("3000,1500", mhz) == -1); /* above the firmware's maximum */
+    CHECK(dc_parse_levels("2400,1200", mhz) == -1); /* below the firmware's minimum */
     for (int i = 1; i <= DC_MAX_CLIENTS; i++)
         CHECK(dc_open(&s, i, i) == 0);
     CHECK(dc_open(&s, 99, 99) == ENFILE);

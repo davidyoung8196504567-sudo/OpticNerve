@@ -2,6 +2,8 @@
  * (<hw/dvfs_api.h>) on /dev/dvfs, with a key-value status on /dev/dvfs_ext.
  *
  *   dvfsmgr-rpi5 [-l 2400,1500] [-t off_c,on_c] [-p prio] [-v]
+ *   dvfsmgr-rpi5 -r      the restore: ends this manager's firmware calls still running (abandoned or orphaned), sets
+ *                        1500 MHz and reads it back twice, 1 s apart; exit status 0 only when both read 1500 MHz
  *
  * Runs as root (it reads the CPU idle times of process 1 and attaches under /dev). The firmware is reached through
  * /system/bin/vcmailbox, one child per transaction with a 1 s limit. It runs FIFO at -p (default 20), above
@@ -70,6 +72,61 @@ static int next_id = 1;
 static int verbose;
 static volatile sig_atomic_t stopping;
 
+/* The firmware calls in flight or abandoned, by process ID, also in KIDS_FILE: a set that lands late would undo a
+ * restore, so the restore (-r, and the manager's own end) kills them first. */
+#define KIDS_FILE "/dev/shmem/dvfsmgr-rpi5.calls"
+#define MAX_KIDS 16
+static pid_t kids[MAX_KIDS];
+
+static void kids_save(void)
+{
+    FILE *f = fopen(KIDS_FILE, "w");
+    if (!f)
+        return;
+    for (int i = 0; i < MAX_KIDS; i++)
+        if (kids[i])
+            fprintf(f, "%d\n", kids[i]);
+    fclose(f);
+}
+
+static void kids_set(pid_t old, pid_t now)
+{
+    for (int i = 0; i < MAX_KIDS; i++)
+        if (kids[i] == old) {
+            kids[i] = now;
+            break;
+        }
+    kids_save();
+}
+
+/* Kills the process if it is still a vcmailbox (a process ID can be reused). */
+static void kill_call(pid_t pid)
+{
+    char path[64], exe[256] = {0};
+    snprintf(path, sizeof path, "/proc/%d/exefile", pid);
+    int fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return;
+    ssize_t n = read(fd, exe, sizeof exe - 1);
+    close(fd);
+    if (n > 0 && strstr(exe, "vcmailbox"))
+        kill(pid, SIGKILL);
+}
+
+static void kill_calls(void)
+{
+    FILE *f = fopen(KIDS_FILE, "r");
+    int pid;
+    if (f) {
+        while (fscanf(f, "%d", &pid) == 1)
+            kill_call(pid);
+        fclose(f);
+    }
+    for (int i = 0; i < MAX_KIDS; i++)
+        if (kids[i])
+            kill_call(kids[i]);
+}
+
 /* ---- firmware, through vcmailbox ---- */
 
 /* Runs vcmailbox with the words given; on success fills out[] with the tag's value words and returns their count,
@@ -108,6 +165,7 @@ static int fw_call(unsigned tag, int bufbytes, int reqbytes, const unsigned *val
         close(p[0]);
         return -1;
     }
+    kids_set(0, pid);
     char buf[512];
     int len = 0, timed_out = 0;
     struct timespec t0, t;
@@ -120,7 +178,10 @@ static int fw_call(unsigned tag, int bufbytes, int reqbytes, const unsigned *val
             break;
         }
         struct pollfd pf = {p[0], POLLIN, 0};
-        if (poll(&pf, 1, left) <= 0) {
+        int pr = poll(&pf, 1, left);
+        if (pr < 0 && errno == EINTR)
+            continue;
+        if (pr <= 0) {
             timed_out = 1;
             break;
         }
@@ -146,9 +207,10 @@ static int fw_call(unsigned tag, int bufbytes, int reqbytes, const unsigned *val
         }
     }
     if (!reaped) {
-        fprintf(stderr, "dvfsmgr: vcmailbox %d did not end; abandoned\n", pid);
+        fprintf(stderr, "dvfsmgr: vcmailbox %d did not end; abandoned (kept in %s)\n", pid, KIDS_FILE);
         return -1;
     }
+    kids_set(pid, 0);
     buf[len] = 0;
     if (verbose > 1)
         fprintf(stderr, "vcmailbox 0x%08x -> %s", tag, buf);
@@ -201,6 +263,8 @@ static int fw_set_rate(long hz)
     unsigned in[3] = {CLK_ARM, (unsigned)hz, 0}, out[2];
     int n = fw_call(TAG_SET_RATE, 12, 8, in, 3, out, 2);
     dc_fw_result(&S, n >= 2);
+    if (n >= 2 && out[1] != (unsigned)hz)
+        n = -1; /* answered with another rate */
     if (verbose)
         fprintf(stderr, "dvfsmgr: set %ld Hz -> %s %u\n", hz, n >= 2 ? "answer" : "failed", n >= 2 ? out[1] : 0);
     return n >= 2 ? 0 : -1;
@@ -347,10 +411,9 @@ static int io_read(resmgr_context_t *ctp, io_read_t *msg, struct dvfs_ocb *o)
             return ENOMEM;
         o->len = o->id ? dc_text(&S, o->text, 4096) : dc_text_ext(&S, o->text, 4096, getpid());
     }
-    int off = (int)o->hdr.offset;
-    int n = off < o->len ? o->len - off : 0;
-    if (n > (int)msg->i.nbytes)
-        n = (int)msg->i.nbytes;
+    off_t off = o->hdr.offset;
+    size_t avail = off >= 0 && off < (off_t)o->len ? (size_t)(o->len - off) : 0;
+    int n = (int)(avail < (size_t)msg->i.nbytes ? avail : (size_t)msg->i.nbytes); /* both at most 4096 here */
     _IO_SET_READ_NBYTES(ctp, n);
     o->hdr.offset += n;
     if (n == 0)
@@ -437,6 +500,23 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, struct dvfs_ocb *o
     return _RESMGR_PTR(ctp, &msg->o, sizeof msg->o);
 }
 
+/* -r: the restore, for dvfsmgr.sh. */
+static int restore(void)
+{
+    kill_calls();
+    unlink(KIDS_FILE);
+    unsigned v;
+    int ok = fw_set_rate((long)DC_SAFE_MHZ * 1000000L) == 0;
+    for (int i = 0; ok && i < 2; i++) {
+        sleep(1);
+        ok = fw_get(TAG_GET_RATE, CLK_ARM, &v) == 0 && v == (unsigned)DC_SAFE_MHZ * 1000000u;
+    }
+    if (ok)
+        unlink(KIDS_FILE); /* written again by this restore's own calls, all ended */
+    fprintf(stderr, "dvfsmgr: restore %s\n", ok ? "confirmed 1500 MHz" : "NOT confirmed");
+    return ok ? 0 : 1;
+}
+
 static int on_tick(message_context_t *ctp, int code, unsigned flags, void *handle)
 {
     (void)ctp, (void)code, (void)flags, (void)handle;
@@ -453,12 +533,14 @@ static void on_signal(int sig)
 int main(int argc, char **argv)
 {
     int mhz[DC_MAX_LEVELS] = {2400, 1500}, n = 2, off_c = 70, on_c = 65, prio = 20, c;
+    if (argc == 2 && !strcmp(argv[1], "-r"))
+        return restore();
     while ((c = getopt(argc, argv, "l:t:p:v")) != -1) {
         switch (c) {
         case 'l':
             n = dc_parse_levels(optarg, mhz);
             if (n < 0) {
-                fprintf(stderr, "dvfsmgr: -l wants MHz, highest first, at most %d, the lowest at most %d\n",
+                fprintf(stderr, "dvfsmgr: -l wants MHz, highest first, at most %d, the lowest %d\n",
                         DC_MAX_MHZ, DC_SAFE_MHZ);
                 return 2;
             }
@@ -480,7 +562,7 @@ int main(int argc, char **argv)
             verbose++;
             break;
         default:
-            fprintf(stderr, "usage: dvfsmgr-rpi5 [-l 2400,1500] [-t 70,65] [-p 20] [-v]\n");
+            fprintf(stderr, "usage: dvfsmgr-rpi5 [-l 2400,1500] [-t 70,65] [-p 20] [-v] | -r\n");
             return 2;
         }
     }
@@ -493,9 +575,16 @@ int main(int argc, char **argv)
     if (load_init() != 0)
         fprintf(stderr, "dvfsmgr: idle threads not found; no load input, Auto holds the lowest level\n");
 
-    dispatch_t *dpp = dispatch_create();
+    if (access("/dev/dvfs", F_OK) == 0) {
+        fprintf(stderr, "dvfsmgr: /dev/dvfs exists: another manager is running\n");
+        return 1;
+    }
+    /* A channel of fixed priority: requests are served at the manager's priority, not the client's, so a client of
+     * low priority under load cannot hold up the tick, nor one of high priority run before it. */
+    int chid = ChannelCreate(_NTO_CHF_FIXED_PRIORITY | _NTO_CHF_UNBLOCK | _NTO_CHF_DISCONNECT);
+    dispatch_t *dpp = chid == -1 ? NULL : dispatch_create_channel(chid, 0);
     if (!dpp) {
-        perror("dvfsmgr: dispatch_create");
+        perror("dvfsmgr: channel");
         return 1;
     }
     static resmgr_connect_funcs_t cf;
@@ -537,7 +626,10 @@ int main(int argc, char **argv)
     sa.sa_handler = on_signal;
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
-    sigaction(SIGHUP, &sa, NULL);
+    struct sigaction old;
+    sigaction(SIGHUP, NULL, &old);
+    if (old.sa_handler != SIG_IGN) /* dvfsmgr.sh ignores hangups: so does the manager it starts */
+        sigaction(SIGHUP, &sa, NULL);
     sigaction(SIGQUIT, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
 
@@ -550,12 +642,14 @@ int main(int argc, char **argv)
         else if (errno != EINTR)
             break;
     }
-    /* The end: 1500 MHz, tried three times and read back. */
+    /* The end: this manager's calls in flight ended, then 1500 MHz, tried three times and read back. */
+    kill_calls();
     for (int i = 0; i < 3; i++) {
         unsigned v;
         if (fw_set_rate((long)DC_SAFE_MHZ * 1000000L) == 0 && fw_get(TAG_GET_RATE, CLK_ARM, &v) == 0 &&
             v == (unsigned)DC_SAFE_MHZ * 1000000u) {
             fprintf(stderr, "dvfsmgr: ended, rate %d MHz\n", DC_SAFE_MHZ);
+            unlink(KIDS_FILE);
             return 0;
         }
         sleep(1);

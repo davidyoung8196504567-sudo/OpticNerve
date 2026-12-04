@@ -46,7 +46,7 @@ int dc_parse_levels(const char *text, int *mhz)
         else if (*p)
             return -1;
     }
-    return n > 0 && mhz[n - 1] <= DC_SAFE_MHZ ? n : -1;
+    return n > 0 && mhz[n - 1] == DC_SAFE_MHZ ? n : -1;
 }
 
 int dc_highest_allowed(const dc_state *s)
