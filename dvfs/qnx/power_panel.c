@@ -125,8 +125,6 @@ static int read_status(void)
 			temp_mc = atoi(v);
 		else if (!strcmp(line, "throttled"))
 			throttled = (unsigned)strtoul(v, NULL, 0);
-		else if (!strcmp(line, "fan"))
-			fan = atoi(v);
 		else if (!strcmp(line, "rate_hz"))
 			rate_hz = atol(v);
 		else if (!strcmp(line, "measured_hz"))
@@ -143,6 +141,15 @@ static int read_status(void)
 					break;
 			}
 		}
+	}
+	/* the fan from its driver: the manager does not read it (no time limit there) */
+	fan = -1;
+	int ffd = open("/dev/fan", O_RDONLY | O_CLOEXEC);
+	if (ffd >= 0) {
+		char fb[16] = { 0 };
+		if (read(ffd, fb, sizeof fb - 1) > 0)
+			fan = atoi(fb);
+		close(ffd);
 	}
 	if (nlevels != old_n || mhz[0] != old_mhz0)
 		layout_buttons();

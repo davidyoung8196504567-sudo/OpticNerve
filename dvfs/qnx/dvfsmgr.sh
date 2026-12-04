@@ -11,11 +11,14 @@
 # for it and restores after any end of it (a crash, a kill -9, the manager ending itself because the firmware stopped
 # answering). The restore is `dvfsmgr-rpi5 -r`: it ends the manager's firmware calls still running, sets 1500 MHz and
 # reads it back twice, each call with a time limit. The guardian tries again every 5 s, 120 times, or until a new
-# manager runs. A manager runs while /dev/dvfs exists; the two process IDs are kept in /dev/shmem.
+# manager runs. A manager runs while /dev/dvfs exists; the two process IDs are kept in /dev/shmem. The guardian also
+# watches the manager's heartbeat (the sample number in $BEAT, written each tick): unchanged for 25 s (above the slowest tick, about 18 s: 6 calls of up to 3 s), the manager
+# is killed and the restore runs at once, without waiting for an end that a blocked manager may never reach.
 D=$(cd "$(dirname "$0")" && pwd)
 LOG=/data/var/log/dvfsmgr.log
 MGR_PID=/dev/shmem/dvfsmgr-rpi5.pid
 GUARD_PID=/dev/shmem/dvfsmgr-guard.pid
+BEAT=/dev/shmem/dvfsmgr-rpi5.beat
 
 running() { [ -e /dev/dvfs ]; }
 alive() { [ -f "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null; }
@@ -53,12 +56,31 @@ guard)
     echo $$ >$GUARD_PID
     echo "=== start $(date -u) $*"
     "$D/dvfsmgr-rpi5" "$@" &
-    echo $! >$MGR_PID
-    wait $!
-    echo "=== manager ended with $? $(date -u); restoring 1500 MHz"
+    mgr=$!
+    echo $mgr >$MGR_PID
+    last=x
+    same=0
+    hung=
+    while kill -0 $mgr 2>/dev/null; do
+        sleep 2
+        b=$(cat $BEAT 2>/dev/null)
+        if [ "$b" = "$last" ]; then same=$((same + 2)); else same=0; last=$b; fi
+        if [ $same -ge 25 ]; then
+            hung=1
+            echo "=== manager silent for 25 s (sample ${b:-none}) $(date -u); killing it, restoring 1500 MHz"
+            kill -KILL $mgr
+            break
+        fi
+    done
     rm -f $MGR_PID
-    restore 120 guard
-    rm -f $GUARD_PID
+    if [ -z "$hung" ]; then
+        wait $mgr
+        echo "=== manager ended with $? $(date -u); restoring 1500 MHz"
+        restore 120 guard
+    else
+        restore 120 # no hand-over: the killed manager's /dev/dvfs can stay while it cannot die
+    fi
+    rm -f $GUARD_PID $BEAT
     ;;
 stop)
     if alive $MGR_PID; then

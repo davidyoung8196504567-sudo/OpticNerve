@@ -118,11 +118,11 @@ def test_dvfs_core_test(dvfs):
 
 
 def test_priorities(dvfs):
-    """DP: the manager runs FIFO at 64, the first privileged priority (its fan reader at 10), and its guardian at 65,
-    above it (E-02, G-02)."""
+    """DP: the manager runs FIFO at 64, the first privileged priority, in one thread, and its guardian at 65, above
+    it (E-02)."""
     rc, mgr = ssh("rs pidin -p $(cat /dev/shmem/dvfsmgr-rpi5.pid) -f p")
     rc2, guard = ssh("rs pidin -p $(cat /dev/shmem/dvfsmgr-guard.pid) -f p")
-    assert rc == 0 and mgr.split()[1:] == ["64f", "10r"], mgr  # the main thread, then the fan thread
+    assert rc == 0 and mgr.split()[1:] == ["64f"], mgr
     assert rc2 == 0 and guard.split()[1:] == ["65f"], guard
 
 
@@ -248,6 +248,25 @@ def test_thermal_cap(dvfs):
     finally:
         rc, out = ssh(f"rs sh {dvfs}/dvfsmgr.sh stop && rs sh {dvfs}/dvfsmgr.sh start -l {','.join(map(str, LEVELS))}")
         assert rc == 0 and "started" in out, out
+
+
+def test_watchdog_after_a_stop(dvfs):
+    """DM: the manager stopped (SIGSTOP: alive, but no tick and no end of its own) while the top level is held: its
+    heartbeat stops, and the guardian kills it and sets 1500 MHz within about 35 s. The manager is then started again
+    as the module had it (K-02)."""
+    try:
+        rc, out = ssh(f"(sleep 60) | {dvfs}/dvfs_hold -level 0 & sleep 2; vcmailbox 0x00030002 8 8 3 0; "
+                      f"rs kill -STOP $(cat /dev/shmem/dvfsmgr-rpi5.pid); echo stopped")
+        assert "0x8f0d1800" in out and "stopped" in out, f"the level was not held before the stop: {out}"
+        assert wait_for(lambda: firmware_hz() == 1500000000 and ssh("test -e /dev/dvfs")[0] != 0, 50, step=2), \
+            "the guardian did not restore 1500 MHz after the manager stopped"
+        rc, log = ssh("tail -20 /data/var/log/dvfsmgr.log")
+        assert "manager silent for 25 s" in log, log
+    finally:
+        ssh("slay -f dvfs_hold >/dev/null 2>&1")
+        rc, out = ssh(f"i=0; while [ $i -lt 15 ]; do rs sh {dvfs}/dvfsmgr.sh start -l {','.join(map(str, LEVELS))} "
+                      f"&& break; i=$((i + 1)); sleep 2; done")
+        assert "started" in out, out
 
 
 def test_restore_after_a_kill(dvfs):

@@ -10,7 +10,9 @@
  * privileged priority), above every unprivileged thread, so that no load at priority 63 or below can starve the
  * temperature cap. At its end, by SIGTERM, SIGINT, SIGHUP or SIGQUIT,
  * it sets 1500 MHz; so does dvfsmgr.sh after any end. With the firmware stalled (three failed calls in a row) and the
- * rate not known to be 1500 MHz, it ends itself, so that dvfsmgr.sh's restore runs. */
+ * rate not known to be 1500 MHz, it ends itself, so that dvfsmgr.sh's restore runs. Each tick ends by writing its
+ * sample number to BEAT_SHM; dvfsmgr.sh's guardian kills a manager whose number stops moving, and restores. The fan
+ * is not read here: /dev/fan has no time limit (power_panel reads it). */
 #include <devctl.h>
 #include <sys/types.h>
 
@@ -31,6 +33,7 @@ struct dvfs_ocb;
 #include <string.h>
 #include <sys/dispatch.h>
 #include <sys/iofunc.h>
+#include <sys/mman.h>
 #include <sys/neutrino.h>
 #include <sys/procfs.h>
 #include <sys/syspage.h>
@@ -78,6 +81,8 @@ static int stop_coid = -1; /* the signal handler's pulse wakes the receive, so t
 /* The firmware calls in flight or abandoned, by process ID, also in KIDS_FILE: a set that lands late would undo a
  * restore, so the restore (-r, and the manager's own end) kills them first. */
 #define KIDS_FILE "/dev/shmem/dvfsmgr-rpi5.calls"
+#define BEAT_SHM "/dvfsmgr-rpi5.beat" /* /dev/shmem/dvfsmgr-rpi5.beat */
+static char *beat;                    /* mapped once: writing it is a store, not a kernel call that could block */
 #define MAX_KIDS 16
 static pid_t kids[MAX_KIDS];
 
@@ -374,35 +379,6 @@ static void load_sample(dc_sample *o)
     o->ncpu = wall_prev ? ncpu : 0;
 }
 
-/* ---- the fan, read in a thread of its own: /dev/fan has no time limit, and a driver that stops replying must not
- * stop the tick (and with it the temperature cap) ---- */
-
-static pthread_mutex_t fan_lock = PTHREAD_MUTEX_INITIALIZER;
-static int fan_rpm = -1;
-static time_t fan_at = -100; /* CLOCK_MONOTONIC seconds of the last good read */
-
-static void *fan_thread(void *arg)
-{
-    (void)arg;
-    for (;;) {
-        int fd = open("/dev/fan", O_RDONLY);
-        if (fd >= 0) {
-            char b[16] = {0};
-            if (read(fd, b, sizeof b - 1) > 0) {
-                struct timespec now;
-                clock_gettime(CLOCK_MONOTONIC, &now);
-                pthread_mutex_lock(&fan_lock);
-                fan_rpm = atoi(b);
-                fan_at = now.tv_sec;
-                pthread_mutex_unlock(&fan_lock);
-            }
-            close(fd);
-        }
-        sleep(1);
-    }
-    return NULL;
-}
-
 /* ---- the tick: sample, decide, apply ---- */
 
 static void tick(void)
@@ -419,16 +395,13 @@ static void tick(void)
     int n = fw_call(TAG_GET_THROTTLED, 4, 4, zero, 1, thr, 1);
     dc_fw_result(&S, n == 1);
     in.throttled = n == 1 ? (int)(thr[0] & 0x7fffffff) : -1;
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    pthread_mutex_lock(&fan_lock);
-    in.fan = now.tv_sec - fan_at <= 3 ? fan_rpm : -1;
-    pthread_mutex_unlock(&fan_lock);
+    in.fan = -1;
     load_sample(&in);
 
     if (S.fw == DC_FW_STALLED && in.rate_hz != (long)DC_SAFE_MHZ * 1000000L) {
         fprintf(stderr, "dvfsmgr: firmware not answering, rate not known to be %d MHz: ending for the restore\n",
                 DC_SAFE_MHZ);
+        fw_set_rate((long)DC_SAFE_MHZ * 1000000L); /* one last try; the guardian's restore follows */
         exit(3);
     }
     int level = dc_tick(&S, &in);
@@ -438,6 +411,11 @@ static void tick(void)
     if (verbose)
         fprintf(stderr, "dvfsmgr: sample %d %ld Hz %d mC throttled 0x%x level %d\n", in.seq, in.rate_hz, in.temp_mc,
                 (unsigned)in.throttled, level);
+    if (beat) {
+        char b[12];
+        snprintf(b, sizeof b, "%010d\n", in.seq);
+        memcpy(beat, b, 11);
+    }
 }
 
 /* ---- the resource manager ---- */
@@ -658,6 +636,16 @@ int main(int argc, char **argv)
         fprintf(stderr, "dvfsmgr: /dev/dvfs exists: another manager is running\n");
         return 1;
     }
+    /* the heartbeat, created anew (O_EXCL after the unlink: nothing planted is used) */
+    shm_unlink(BEAT_SHM);
+    int bfd = shm_open(BEAT_SHM, O_RDWR | O_CREAT | O_EXCL, 0600);
+    if (bfd < 0 || ftruncate(bfd, 11) == -1 ||
+        (beat = mmap(NULL, 11, PROT_READ | PROT_WRITE, MAP_SHARED, bfd, 0)) == MAP_FAILED) {
+        perror("dvfsmgr: heartbeat");
+        return 1;
+    }
+    close(bfd);
+    memcpy(beat, "0000000000\n", 11);
     /* A channel of fixed priority: requests are served at the manager's priority, not the client's, so a client of
      * low priority under load cannot hold up the tick, nor one of high priority run before it. */
     int chid = ChannelCreate(_NTO_CHF_FIXED_PRIORITY | _NTO_CHF_UNBLOCK | _NTO_CHF_DISCONNECT);
@@ -713,17 +701,6 @@ int main(int argc, char **argv)
     sigaction(SIGQUIT, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
 
-    /* the fan thread at priority 10, round robin, like an application: it only feeds the status */
-    pthread_attr_t fa;
-    struct sched_param fsp = {.sched_priority = 10};
-    pthread_attr_init(&fa);
-    pthread_attr_setinheritsched(&fa, PTHREAD_EXPLICIT_SCHED);
-    pthread_attr_setschedpolicy(&fa, SCHED_RR);
-    pthread_attr_setschedparam(&fa, &fsp);
-    pthread_attr_setdetachstate(&fa, PTHREAD_CREATE_DETACHED);
-    pthread_t ft;
-    if (pthread_create(&ft, &fa, fan_thread, NULL) != 0)
-        fprintf(stderr, "dvfsmgr: no fan thread; the fan reads as unknown\n");
     dispatch_context_t *ctp = dispatch_context_alloc(dpp);
     fprintf(stderr, "dvfsmgr: serving /dev/dvfs and /dev/dvfs_ext, %d levels\n", n);
     while (!stopping) {
