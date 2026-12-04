@@ -205,8 +205,13 @@ static void graph(int x, int y, int w, int h)
 	fill(x, y, w, h, 0x1b222c);
 	for (int k = 0; k <= 2; k++)
 		fill(x + 20, y + 20 + k * (h - 40) / 2, w - 40, 2, 0x2a3340);
-	text(x + 30, y + 30, 3, "2400 MHz   80 C", 0x8a96a6);
-	text(x + 30, y + h - 50, 3, "1500 MHz   30 C", 0x8a96a6);
+	/* the scales at the three grid lines, each in its line's colour: the clock's in blue, the temperature's in orange */
+	static const char *mhz_scale[3] = { "2400 MHz", "1950 MHz", "1500 MHz" }, *temp_scale[3] = { "80 C", "55 C", "30 C" };
+	for (int k = 0; k <= 2; k++) {
+		int ly = y + 20 + k * (h - 40) / 2 + (k == 2 ? -30 : 8); /* below the line, the bottom one above it */
+		text(x + 30, ly, 3, mhz_scale[k], 0x3fa9f5);
+		text(x + 30 + text_width(3, "2400 MHz") + 30, ly, 3, temp_scale[k], 0xf5a623);
+	}
 	text(x + w - 420, y + 30, 3, "Clock", 0x3fa9f5);
 	text(x + w - 250, y + 30, 3, "Temperature", 0xf5a623);
 	for (int s = 0; s < 2; s++) {
@@ -276,8 +281,11 @@ static void draw(void)
 			int bx = 60 + i * (bw + 30);
 			fill(bx, ty, bw, 50, 0x1b222c);
 			fill(bx, ty, bw * load[i] / 100, 50, load[i] >= 80 ? 0xf5a623 : 0x3fa9f5);
-			snprintf(v, sizeof v, "CPU%d  %d", i, load[i]);
+			/* the name at the bar's left end, the load at its right end */
+			snprintf(v, sizeof v, "CPU%d", i);
 			text(bx + 15, ty + 12, 3, v, 0xffffff);
+			snprintf(v, sizeof v, "Load %d", load[i]);
+			text(bx + bw - 15 - text_width(3, v), ty + 12, 3, v, 0xffffff);
 		}
 	}
 	ty += 70;
