@@ -3,7 +3,8 @@
  * dvfsmgr-rpi5. It shows the clock (as set and as measured), the core voltage, the temperature, the fan, the mode,
  * the throttle word, the load of each CPU and two minutes of clock and temperature; buttons set Auto or a level.
  *
- *   power_panel [SECS]      runs until closed (the X in the title bar) or killed, or for SECS seconds
+ *   power_panel [SECS]      runs until closed (the X in the title bar) or killed, or for SECS seconds, with a
+ *                           countdown in the title bar
  *
  * Everything comes from the manager's two nodes, read once a second: /dev/dvfs_ext for the values, and /dev/dvfs,
  * held open, for the requests (QNX's DVFS devctls). A level set here is held by that open file, so it ends when the
@@ -48,6 +49,7 @@ struct button {
 };
 static struct button buttons[MAXLV + 1];
 static int nbuttons, pressed = -1, close_pressed;
+static double end_at; /* when a panel started with SECS closes itself; 0 for never */
 
 static double now_s(void)
 {
@@ -252,7 +254,13 @@ static void draw(void)
 		return;
 	}
 	snprintf(v, sizeof v, "Sample %d", sample);
-	text(W - TITLE_H - 40 - text_width(5, v), 40, 5, v, 0xbfd3e6);
+	int sx = W - TITLE_H - 40 - text_width(5, v);
+	text(sx, 40, 5, v, 0xbfd3e6);
+	if (end_at > 0) { /* a panel that closes itself says when, so that its end is not taken for a crash */
+		int left = (int)(end_at - now_s() + 0.999);
+		snprintf(v, sizeof v, "Closes In %d:%02d", left / 60, left % 60);
+		text(sx - 60 - text_width(5, v), 40, 5, v, left <= 60 ? 0xf5a623 : 0xbfd3e6);
+	}
 
 	int tw = (W - 120 - 60) / 3, th = 210, ty = TITLE_H + 20;
 	snprintf(v, sizeof v, "%ld MHz", rate_hz / 1000000);
@@ -347,6 +355,7 @@ int main(int argc, char **argv)
 	screen_event_t ev;
 	screen_create_event(&ev);
 	double t0 = now_s(), next = 0;
+	end_at = secs ? t0 + secs : 0;
 	int closed = 0, last_buttons = 0, changed = 1;
 	while (!closed && (!secs || now_s() - t0 < secs)) {
 		if (now_s() >= next) {
