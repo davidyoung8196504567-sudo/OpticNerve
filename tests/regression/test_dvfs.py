@@ -179,21 +179,17 @@ def test_refused_while_a_manager_runs(dvfs):
     assert ext(dvfs).get("manager_pid") == ssh("cat /dev/shmem/dvfsmgr-rpi5.pid")[1].strip(), "the manager changed"
 
 
-class HeldTick(AssertionError):
-    """The samples stopped while a load at 63 ran (V-01)."""
-
-
-@pytest.mark.xfail(strict=True, raises=HeldTick,
-                   reason="R-003 V-01: open, David's decision")
-def test_cap_runs_under_load_at_63(dvfs):
-    """DP: load at priority 63 FIFO (the highest an unprivileged thread can have) on every CPU, for about 8 s, does
-    not stop the samples: no gap between heartbeats over 2.5 s (the largest so far is published). The load ends itself
-    (a counted loop; ssh is starved meanwhile), and each loop writes its start and end: all four ran for 2 s or more,
-    at the same time, within the test's time (M-06, K-08, S-12, V-04, V-10)."""
+def test_samples_resume_after_load_at_63(dvfs):
+    """DP: load at priority 63 FIFO (the highest an unprivileged thread can have) on every CPU, for about 8 s: the
+    firmware calls may wait for it to end (accepted, R-003 V-01, README), but the manager is not killed by the watchdog
+    and its samples go on once a second after it. The load ends itself (a counted loop; ssh is starved meanwhile), and
+    each loop writes its start and end: all four ran for 2 s or more, at the same time, within the test's time (M-06,
+    K-08, S-12, V-10, Y-06)."""
+    mark = f"=== test_load_at_63 {uuid.uuid4().hex[:8]}"
+    mark_log(mark)
+    pid = ext(dvfs)["manager_pid"]
     done = f"{dvfs}/load.times"
     ssh(f"rm -f {done}")
-    e = ext(dvfs)
-    assert int(e["beat_gap_max_ms"]) < 2500, f"a gap over 2.5 s before the load: {e}"
     t0 = time.monotonic()
     e0 = int(ssh("date +%s")[1])
     load = (r'for c in 1 2 3 4; do on -p 63f sh -c "s=\$(date +%s); i=0; while [ \$i -lt 600000 ]; do i=\$((i + 1)); '
@@ -208,8 +204,11 @@ def test_cap_runs_under_load_at_63(dvfs):
     assert all(b - a >= 2 and e0 <= a and b <= e0 + (t1 - t0) + 1 for a, b in times), (e0, times)
     assert max(a for a, b in times) < min(b for a, b in times), f"the loops did not run at the same time: {times}"
     print(f"tick_max_ms {e['tick_max_ms']} beat_gap_max_ms {e['beat_gap_max_ms']}")
-    if int(e["beat_gap_max_ms"]) > 2500:
-        raise HeldTick(f"a gap of {e['beat_gap_max_ms']} ms between heartbeats under load at 63: {e}")
+    s0 = int(e["sample"])
+    time.sleep(4)
+    e = ext(dvfs)
+    assert e["manager_pid"] == pid and "silent" not in log_since(mark), "the watchdog killed the manager"
+    assert int(e["sample"]) - s0 >= 3, f"the samples did not go on after the load: {s0} -> {e['sample']}"
 
 
 def test_stop_by_term(dvfs):
@@ -281,6 +280,24 @@ def test_requests_refused(dvfs):
     assert lines[0].startswith("err") and "busy" in lines[0].lower(), out   # EBUSY
     assert lines[1] == "err Permission denied", out   # EACCES: a minimum outside Auto
     assert wait_for(lambda: ext(dvfs)["mode"] == "auto", 4)
+
+
+def test_quick_set_and_release(dvfs):
+    """DM: one client asking for the lowest level, then the highest and the lowest at once (the last of them may be
+    dropped by the 100 ms limit on client sets), about three times a second for 7 s: the manager does not take that
+    for a firmware that does not set 1500 MHz: it stays up, and the clock is at 1500 MHz afterwards (Y-01). On the Pi
+    the requests are spaced by the firmware calls and the release was not seen dropped, so this keeps the behaviour
+    but did not fail without the fix."""
+    mark = f"=== test_quick_set_and_release {uuid.uuid4().hex[:8]}"
+    mark_log(mark)
+    pid = ext(dvfs)["manager_pid"]
+    # one client throughout, so that the lowest level stays wanted between its sets (Auto would follow the load)
+    ssh(f"(i=0; while [ $i -lt 25 ]; do echo lowest; sleep 0.15; echo max; echo lowest; sleep 0.2; i=$((i + 1)); "
+        f"done) | {dvfs}/dvfs_hold -serve > /dev/null")
+    time.sleep(3)
+    log = log_since(mark)
+    assert ext(dvfs)["manager_pid"] == pid and "not reached" not in log and "ended with" not in log, log
+    assert wait_for(lambda: hz() == 1500000000, 5), "the clock is not back at 1500 MHz"
 
 
 def test_auto_follows_load(dvfs):
@@ -446,6 +463,18 @@ def test_fake_firmware(dvfs, dvfs_build):
             log_since(mark)
         assert ssh(f"cat {f}/rate")[1].strip() == "1500000000"
         assert procs("dvfsfake/vcmailbox") == 0, "a stand-in call was left"
+        # sets that are answered but do not take: 1500 MHz wanted and not reached after three, the end (3) (Y-04)
+        mark1 = f"=== test_fake_firmware stick {uuid.uuid4().hex[:8]}"
+        mark_log(mark1)
+        rc, out = ssh(f"echo 2400000000 > {f}/rate && echo stick > {f}/mode && rs sh {f}/dvfsmgr.sh start")
+        assert "started" in out, out
+        assert wait_for(lambda: "manager ended with 3" in log_since(mark1), 20, step=1), log_since(mark1)
+        assert "set three times and not reached" in log_since(mark1), log_since(mark1)
+        assert wait_for(lambda: "restore NOT confirmed" in log_since(mark1), 15, step=1), log_since(mark1)
+        ssh(f"echo ok > {f}/mode")
+        assert wait_for(lambda: "restored 1500 MHz" in log_since(mark1) and guardian_gone(), 30, step=2), \
+            log_since(mark1)
+        assert ssh(f"cat {f}/rate")[1].strip() == "1500000000"
         # a call in the record when the manager is killed
         mark2 = f"=== test_fake_firmware kill {uuid.uuid4().hex[:8]}"
         mark_log(mark2)
@@ -467,16 +496,20 @@ def test_fake_firmware(dvfs, dvfs_build):
             log_since(mark2)
         assert ssh(f"cat {f}/rate")[1].strip() == "1500000000"
     finally:
-        # a fake guardian still there after a minute is ended before its folder goes (V-11)
+        # a fake guardian still there after a minute is ended, and its manager before its pid file goes, before their
+        # folder goes; the module's manager is started again before anything is asserted (V-11, Y-07)
         ssh(f"echo ok > {f}/mode; test -e /dev/dvfs && rs sh {f}/dvfsmgr.sh stop; "
             f"i=0; while rs sh -c 'test -e /dev/shmem/dvfsmgr-guard.pid' && [ $i -lt 30 ]; do sleep 2; i=$((i+1)); done; "
             f"g=$(rs cat /dev/shmem/dvfsmgr-guard.pid 2>/dev/null); "
             f"[ -n \"$g\" ] && rs pidin -p $g -f A | grep -q 'dvfsfake/dvfsmgr.sh guard' && "
-            f"{{ rs kill -KILL $g; rs rm -f /dev/shmem/dvfsmgr-guard.pid /dev/shmem/dvfsmgr-rpi5.pid; }}; "
+            f"{{ rs kill -KILL $g; m=$(rs cat /dev/shmem/dvfsmgr-rpi5.pid 2>/dev/null); "
+            f"[ -n \"$m\" ] && rs pidin -p $m -f A | grep -q 'dvfsfake/dvfsmgr-rpi5' && rs kill -KILL $m; "
+            f"rs rm -f /dev/shmem/dvfsmgr-guard.pid /dev/shmem/dvfsmgr-rpi5.pid; }}; "
             f"rm -rf {f}")
-        assert procs("dvfsfake/") == 0, "a fake manager, guardian or call was left"
-        assert firmware_hz() == 1500000000
+        left, rate = procs("dvfsfake/"), firmware_hz()
         start_again(dvfs)
+        assert left == 0, "a fake manager, guardian or call was left"
+        assert rate == 1500000000
 
 
 def test_restore_after_a_kill(dvfs):

@@ -1,6 +1,6 @@
 /* A stand-in for /system/bin/vcmailbox in the tests (make fake): it answers the tags dvfsmgr-rpi5 uses, like the
  * firmware, from a rate kept in the file "rate" beside it, or fails or hangs as the file "mode" there says (ok, fail,
- * hang). It never touches the hardware. A hanging call ends on SIGKILL, so a call that cannot be ended is not modelled.
+ * hang; stick: a set is answered with the rate asked for, but the rate stays). It never touches the hardware. A hanging call ends on SIGKILL, so a call that cannot be ended is not modelled.
  *
  *   vcmailbox TAG BUFBYTES REQBYTES VALUES...      prints the property buffer as words, as the real one does */
 #include <libgen.h>
@@ -52,7 +52,7 @@ int main(int argc, char **argv)
         if (argc < 6)
             return 1;
         rate = (unsigned)strtoul(argv[5], NULL, 0);
-        if ((f = fopen(p, "w"))) {
+        if (strcmp(mode, "stick") && (f = fopen(p, "w"))) {
             fprintf(f, "%u\n", rate);
             fclose(f);
         }

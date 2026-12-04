@@ -14,8 +14,8 @@
 # of up to about 3.2 s, and one client request before the tick), the manager is killed and the restore runs at once,
 # without waiting for an end that a blocked manager may never reach. The restore is `dvfsmgr-rpi5 -r`: it ends the
 # firmware calls still recorded, sets 1500 MHz and reads it back twice, each call with a time limit. The guardian
-# tries every 5 s, 120 times, and after that every 60 s for as long as a call that did not end is recorded (it could
-# still set a rate). Nothing starts the manager again: `start` does. Not covered: a stall of the storage this script,
+# tries every 5 s, 120 times, and after that every 60 s until the rate is confirmed (start and restore are refused
+# meanwhile; stop waits for it 60 s). Nothing starts the manager again: `start` does. Not covered: a stall of the storage this script,
 # the manager, vcmailbox and the log live on, which blocks the restore as well. Its liveness is `kill -0` on the
 # manager, its own child not yet waited for (so the process ID is not reused; it fails as soon as the child has ended,
 # measured), and an end is only taken as one when that fails.
@@ -28,7 +28,6 @@ LOG=/data/var/log/dvfsmgr.log
 MGR_PID=/dev/shmem/dvfsmgr-rpi5.pid
 GUARD_PID=/dev/shmem/dvfsmgr-guard.pid
 BEAT=/dev/shmem/dvfsmgr-rpi5.beat
-CALLS=/dev/shmem/dvfsmgr-rpi5.calls
 
 # pid_in FILE: the process ID in FILE, when root wrote it
 pid_in() { [ -f "$1" ] && [ -O "$1" ] && read -r p <"$1" && [ -n "$p" ] && echo "$p"; }
@@ -45,14 +44,6 @@ is_guard() { [ -n "$1" ] && pidin -p "$1" -f A 2>/dev/null | grep -q "dvfsmgr.sh
 # /dev/dvfs that was started by hand
 running() { is_mgr "$(pid_in $MGR_PID)" || [ -e /dev/dvfs ]; }
 guarded() { is_guard "$(pid_in $GUARD_PID)"; }
-# calls_left: root's record of the firmware calls names one (a line of 10 digits for each slot, 0 when free)
-calls_left() {
-    [ -O $CALLS ] || return 1
-    while read -r p; do
-        case "$p" in *[1-9]*) return 0 ;; esac
-    done <$CALLS
-    return 1
-}
 # put PID FILE: a new file, or none (noclobber, which takes only a regular file that is not there); anything there
 # but root's regular file naming a live guardian is removed first, so that a guardian's file is never taken over
 put() {
@@ -62,8 +53,8 @@ put() {
     (set -C; echo "$1" >"$2") 2>/dev/null
 }
 
-# restore TRIES [-f|-] [on]: up to TRIES tries 5 s apart; with "on" (the guardian's only), then each 60 s while a call
-# that did not end is recorded; -f after the guardian has killed a manager that may not have gone yet
+# restore TRIES [-f|-] [on]: up to TRIES tries 5 s apart; with "on" (the guardian's only), then each 60 s until one is
+# confirmed; -f after the guardian has killed a manager that may not have gone yet
 restore() {
     i=0
     f=
@@ -76,7 +67,7 @@ restore() {
         i=$((i + 1))
         if [ $i -lt "$1" ]; then
             sleep 5
-        elif [ "$3" = on ] && calls_left; then
+        elif [ "$3" = on ]; then
             sleep 60
         else
             break

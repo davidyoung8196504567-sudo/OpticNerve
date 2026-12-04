@@ -99,6 +99,7 @@ static int safe_call; /* set while the 1500 MHz set and its reading are made: th
  * and its sticky bit keeps other users from removing or replacing root's files), and removed when no call is left. */
 #define REC_LINE 11
 static int rec_fd = -1;
+static int rec_dirty; /* the last write failed: written again each tick until it is not */
 
 static int kids_save(void)
 {
@@ -112,14 +113,19 @@ static int kids_save(void)
             if (rec_fd < 0)
                 continue;
         }
-        if (pwrite(rec_fd, b, REC_LINE * NKIDS, 0) == REC_LINE * NKIDS)
+        if (pwrite(rec_fd, b, REC_LINE * NKIDS, 0) == REC_LINE * NKIDS) {
+            rec_dirty = 0;
             return 0;
+        }
+        if (errno == ENOMEM || errno == ENOSPC) /* a new file would fare no better: the old one is kept */
+            break;
         if (t == 1) { /* twice on the file as it is, then a new one: the record stays until then */
             close(rec_fd);
             rec_fd = -1;
         }
     }
     fprintf(stderr, "dvfsmgr: the record %s not written: %s\n", KIDS_FILE, strerror(errno));
+    rec_dirty = 1;
     return -1;
 }
 
@@ -401,8 +407,11 @@ static int fw_get(unsigned tag, unsigned id, unsigned *val)
     return 0;
 }
 
+static long last_set_hz = -1; /* the rate of the last set, by the tick or for a client */
+
 static int fw_set_rate(long hz)
 {
+    last_set_hz = hz;
     unsigned in[3] = {CLK_ARM, (unsigned)hz, 0}, out[2];
     int n = fw_call(TAG_SET_RATE, 12, 8, in, 3, out, 2);
     unsigned got = n >= 2 ? out[1] : 0;
@@ -504,6 +513,8 @@ static void tick(void)
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     reap_abandoned();
+    if (rec_dirty)
+        kids_save();
     dc_sample in;
     memset(&in, 0, sizeof in);
     in.seq = S.last.seq + 1;
@@ -528,10 +539,13 @@ static void tick(void)
     }
     int level = dc_tick(&S, &in);
     long want = (long)S.mhz[level] * 1000000L;
-    /* 1500 MHz wanted and not reached after three sets in a row (each failing, or not taking), while the reads in
-     * between answer and so keep the firmware from counting as stalled: the end, for the guardian's restore (V-03) */
+    /* 1500 MHz wanted and not reached after three of its sets in a row (each failing, or not taking), while the reads
+     * in between answer and so keep the firmware from counting as stalled: the end, for the guardian's restore (V-03).
+     * A miss counts only when the last set was 1500 MHz: a client's set in between (one it then released within
+     * client_set's 100 ms, which drops the release) starts the count again (Y-01). */
     static int safe_misses;
-    if (want == (long)DC_SAFE_MHZ * 1000000L && (in.rate_hz < 0 || in.rate_hz > want + 1000000L))
+    if (want == (long)DC_SAFE_MHZ * 1000000L && (in.rate_hz < 0 || in.rate_hz > want + 1000000L) &&
+        (safe_misses == 0 || last_set_hz == want))
         safe_misses++;
     else
         safe_misses = 0;
