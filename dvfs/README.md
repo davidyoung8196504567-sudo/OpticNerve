@@ -14,10 +14,12 @@ Sets the Raspberry Pi 5's ARM clock under QNX 8.0 among a table of levels, and s
 - **Levels.** `-l 2400,1500` (MHz, highest first; level 0 is the highest; up to five; at most 2400, and the lowest
   exactly 1500, the rate every fallback and every end uses). Default: 2400 and 1500.
 - **Priority.** The manager runs FIFO at `-p` (default 64, the first privileged priority), above every unprivileged
-  thread, so that load cannot starve the temperature cap. `dvfsmgr.sh`'s guardian runs at 65, above the manager.
+  thread. `dvfsmgr.sh`'s guardian runs at 65, above the manager.
   Not covered (accepted): the firmware calls can wait while threads at priority 63 keep every CPU busy, so the cap,
   the samples and the guardian's restore wait for such a load to end; the firmware's own thermal throttling applies
-  all the same. (Such a load holds up the rest of the system as well.)
+  all the same. (Such a load holds up the rest of the system as well.) A load like that lasting over 25 s stops the
+  heartbeat, so the guardian kills the manager and restores 1500 MHz once the load ends; no manager runs after that
+  until the next `start`.
 - **Auto** (the default mode): the busiest CPU above 80 % goes to the highest level allowed; below 30 % for 2 s
   goes one level down. With no load input, Auto holds the lowest level.
 - **A fixed level** is QNX's semi-automatic mode: `DVFS_DEVCTL_SET_MODE` with `DVFS_MODE_SEMI`, then
@@ -29,7 +31,9 @@ Sets the Raspberry Pi 5's ARM clock under QNX 8.0 among a table of levels, and s
   off value is at most 75). An unknown temperature, a throttle bit set now, or three failed firmware calls in a row
   leave only the lowest level. With the firmware not answering and the rate not known to be 1500 MHz, or with
   1500 MHz wanted and still not reached after three of its sets in a row, the manager ends itself (exit 3), so that
-  `dvfsmgr.sh` restores the rate.
+  `dvfsmgr.sh` restores the rate. Not covered (accepted): a user of the `mbox` group who sets the clock with
+  `vcmailbox` directly while the manager wants 1500 MHz looks the same as a set that did not take, and ends the
+  manager that way.
 - **Watchdog.** Each sample ends by writing its number to `/dev/shmem/dvfsmgr-rpi5.beat`. The guardian reads it every
   2 s; unchanged for over 25 s (the slowest healthy gap between samples is about 23 s: six firmware calls of up to
   about 3.2 s each, and one client request before the sample; `beat_gap_max_ms` in `/dev/dvfs_ext` is the largest
@@ -38,7 +42,10 @@ Sets the Raspberry Pi 5's ARM clock under QNX 8.0 among a table of levels, and s
 - **Firmware calls** are `vcmailbox` processes, each recorded in `/dev/shmem/dvfsmgr-rpi5.calls` (root's, one line
   per slot, written whole in place by one write) before it is let run, so that a restore can end a call that an
   earlier manager left. A call that cannot be recorded is not run, except the 1500 MHz set and its reading.
-- **The guardian's restore** tries every 5 s, 120 times, then every 60 s until it is confirmed.
+- **The guardian's restore** tries every 5 s, 120 times, then every 60 s until it is confirmed. Meanwhile `start`
+  and `restore` are refused, and `stop` gives up after 60 s. To end a restore that is never confirmed (a firmware
+  refusing 1500 MHz, a call that does not end), kill the guardian with `kill -KILL`, its process ID being in
+  `/dev/shmem/dvfsmgr-guard.pid`; the next `start` takes over the stale file.
 - **Manual mode** is refused with `ENOTSUP`. Notification pulses are not sent; both status texts carry what they
   would.
 

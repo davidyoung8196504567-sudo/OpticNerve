@@ -65,6 +65,11 @@ int dc_parse_levels(const char *text, int *mhz);
 int dc_tick(dc_state *s, const dc_sample *in);
 /* A firmware transaction ended; ok 0 counts towards stalled. */
 void dc_fw_result(dc_state *s, int ok);
+/* A tick wanting want_hz read rate_hz (-1 when unknown), the last set having been last_set_hz. *misses counts the
+ * ticks in a row that want DC_SAFE_MHZ and read it unknown or above: the first of them always, each later one only
+ * when the last set was DC_SAFE_MHZ (a client's set in between starts the count again); any other tick clears it.
+ * Returns 1 when the count is over three: three sets of DC_SAFE_MHZ that did not take. */
+int dc_safe_miss(int *misses, long want_hz, long rate_hz, long last_set_hz);
 
 /* Requests, as QNX's DVFS devctls carry them; each returns 0 or an errno value. */
 int dc_open(dc_state *s, int id, int pid);

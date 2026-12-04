@@ -200,6 +200,24 @@ int main(void)
           strstr(buf, "lowest_only none\n") && strstr(buf, "clients none\n"));
     CHECK(dc_text(&s, buf, 16) == 15 && buf[15] == 0); /* truncation stays inside the buffer */
 
+    /* DH09 1500 MHz wanted and not reached: the fourth miss in a row ends; a set of another rate in between, a
+     * reading of 1500 MHz or another rate wanted starts the count again; the first miss after that counts */
+    {
+        const long lo = 1500000000L, hi = 2400000000L;
+        int m = 0;
+        CHECK(!dc_safe_miss(&m, lo, hi, hi) && m == 1); /* the first counts whatever was set last */
+        CHECK(!dc_safe_miss(&m, lo, hi, lo) && !dc_safe_miss(&m, lo, -1, lo) && m == 3); /* a failed read counts */
+        CHECK(dc_safe_miss(&m, lo, hi, lo) && m == 4);
+        m = 3;
+        CHECK(!dc_safe_miss(&m, lo, hi, hi) && m == 0); /* a client's 2400 set in between */
+        CHECK(!dc_safe_miss(&m, lo, hi, hi) && m == 1);
+        CHECK(!dc_safe_miss(&m, lo, lo, lo) && m == 0); /* reached */
+        m = 3;
+        CHECK(!dc_safe_miss(&m, hi, hi, lo) && m == 0); /* another rate wanted */
+        m = 3;
+        CHECK(!dc_safe_miss(&m, lo, lo + 1000000L, lo) && m == 0); /* within 1 MHz is reached */
+    }
+
     printf("%s: %d of %d checks passed\n", fails ? "FAIL" : "PASS", checks - fails, checks);
     return fails != 0;
 }

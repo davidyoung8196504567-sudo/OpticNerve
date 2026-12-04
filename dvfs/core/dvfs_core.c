@@ -266,6 +266,16 @@ static const char *mode_name(int m)
     return m == DC_AUTO ? "Auto" : m == DC_SEMI ? "Semi" : "Manual";
 }
 
+int dc_safe_miss(int *misses, long want_hz, long rate_hz, long last_set_hz)
+{
+    long safe = (long)DC_SAFE_MHZ * 1000000L;
+    if (want_hz == safe && (rate_hz < 0 || rate_hz > safe + 1000000L) && (*misses == 0 || last_set_hz == safe))
+        (*misses)++;
+    else
+        *misses = 0;
+    return *misses > 3;
+}
+
 int dc_text(const dc_state *s, char *buf, int size)
 {
     int n = 0;

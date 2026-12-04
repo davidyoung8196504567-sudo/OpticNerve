@@ -284,10 +284,10 @@ def test_requests_refused(dvfs):
 
 def test_quick_set_and_release(dvfs):
     """DM: one client asking for the lowest level, then the highest and the lowest at once (the last of them may be
-    dropped by the 100 ms limit on client sets), about three times a second for 7 s: the manager does not take that
-    for a firmware that does not set 1500 MHz: it stays up, and the clock is at 1500 MHz afterwards (Y-01). On the Pi
-    the requests are spaced by the firmware calls and the release was not seen dropped, so this keeps the behaviour
-    but did not fail without the fix."""
+    dropped by the 100 ms limit on client sets), about three times a second for about 9 s: the manager does not take
+    that for a firmware that does not set 1500 MHz: it stays up, and the clock is at 1500 MHz afterwards (Y-01). On
+    the Pi the requests are spaced by the firmware calls and the release was not seen dropped, so this keeps the
+    behaviour but did not fail without the fix; the count itself is checked by core_test (DH09)."""
     mark = f"=== test_quick_set_and_release {uuid.uuid4().hex[:8]}"
     mark_log(mark)
     pid = ext(dvfs)["manager_pid"]
@@ -506,8 +506,10 @@ def test_fake_firmware(dvfs, dvfs_build):
             f"[ -n \"$m\" ] && rs pidin -p $m -f A | grep -q 'dvfsfake/dvfsmgr-rpi5' && rs kill -KILL $m; "
             f"rs rm -f /dev/shmem/dvfsmgr-guard.pid /dev/shmem/dvfsmgr-rpi5.pid; }}; "
             f"rm -rf {f}")
-        left, rate = procs("dvfsfake/"), firmware_hz()
-        start_again(dvfs)
+        try:
+            left, rate = procs("dvfsfake/"), firmware_hz()
+        finally:
+            start_again(dvfs)
         assert left == 0, "a fake manager, guardian or call was left"
         assert rate == 1500000000
 

@@ -9,10 +9,11 @@
  *
  * Runs as root (it reads the CPU idle times of process 1 and attaches under /dev). The firmware is reached through
  * /system/bin/vcmailbox, one child per transaction with a 1 s limit. It runs FIFO at -p (default 64, the first
- * privileged priority), above every unprivileged thread, so that no load at priority 63 or below can starve the
- * temperature cap. At its end, by SIGTERM, SIGINT, SIGHUP or SIGQUIT,
+ * privileged priority), above every unprivileged thread; the firmware calls can still wait while threads at priority
+ * 63 keep every CPU busy (README: accepted). At its end, by SIGTERM, SIGINT, SIGHUP or SIGQUIT,
  * it sets 1500 MHz; so does dvfsmgr.sh after any end. With the firmware stalled (three failed calls in a row) and the
- * rate not known to be 1500 MHz, it ends itself, so that dvfsmgr.sh's restore runs. Each tick ends by writing its
+ * rate not known to be 1500 MHz, or with 1500 MHz wanted and not reached after three of its sets in a row, it ends
+ * itself (exit 3), so that dvfsmgr.sh's restore runs. Each tick ends by writing its
  * sample number to BEAT_SHM; dvfsmgr.sh's guardian kills a manager whose number stops moving, and restores. The fan
  * is not read here: /dev/fan has no time limit (power_panel reads it). */
 #include <devctl.h>
@@ -95,11 +96,28 @@ static int safe_call; /* set while the 1500 MHz set and its reading are made: th
 
 /* The record: one line of 10 digits for each slot (0 when free), always written whole with one write() at its
  * start, which /dev/shmem serves as one message, and read with one read(): it is never seen half written, without a
- * rename. It is made anew by each process that writes it (O_EXCL after the unlink: /dev/shmem has no symbolic links,
- * and its sticky bit keeps other users from removing or replacing root's files), and removed when no call is left. */
+ * rename. A process that writes it first takes the file there when it is root's regular file of the record's size
+ * with one link, and writes it in place, so that a record that cannot be written again is kept; otherwise it makes
+ * it anew (O_EXCL after the unlink: /dev/shmem has no symbolic links, and its sticky bit keeps other users from
+ * removing or replacing root's files). It is removed when no call is left. */
 #define REC_LINE 11
 static int rec_fd = -1;
 static int rec_dirty; /* the last write failed: written again each tick until it is not */
+
+/* The record there, open for writing in place, when it is root's regular file of the record's size with one link;
+ * else -1. */
+static int rec_open_existing(void)
+{
+    int fd = open(KIDS_FILE, O_RDWR | O_CLOEXEC);
+    struct stat st;
+    if (fd < 0)
+        return -1;
+    if (fstat(fd, &st) == 0 && st.st_uid == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1 &&
+        st.st_size == REC_LINE * NKIDS)
+        return fd;
+    close(fd);
+    return -1;
+}
 
 static int kids_save(void)
 {
@@ -107,17 +125,25 @@ static int kids_save(void)
     for (int i = 0; i < NKIDS; i++)
         snprintf(b + i * REC_LINE, REC_LINE + 1, "%010d\n", kids[i]);
     for (int t = 0; t < 4; t++) {
+        if (rec_fd < 0 && t < 2)
+            rec_fd = rec_open_existing();
         if (rec_fd < 0) { /* someone else's file made between the unlink and the open: again */
             unlink(KIDS_FILE);
             rec_fd = open(KIDS_FILE, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-            if (rec_fd < 0)
+            if (rec_fd < 0) {
+                if (errno == ENOMEM || errno == ENOSPC)
+                    break;
                 continue;
+            }
         }
-        if (pwrite(rec_fd, b, REC_LINE * NKIDS, 0) == REC_LINE * NKIDS) {
+        ssize_t n = pwrite(rec_fd, b, REC_LINE * NKIDS, 0);
+        if (n == REC_LINE * NKIDS) {
             rec_dirty = 0;
             return 0;
         }
-        if (errno == ENOMEM || errno == ENOSPC) /* a new file would fare no better: the old one is kept */
+        if (n >= 0) /* short: errno says nothing about it */
+            errno = EIO;
+        else if (errno == ENOMEM || errno == ENOSPC) /* a new file would fare no better: the old one is kept */
             break;
         if (t == 1) { /* twice on the file as it is, then a new one: the record stays until then */
             close(rec_fd);
@@ -279,7 +305,7 @@ static int fw_call(unsigned tag, int bufbytes, int reqbytes, const unsigned *val
     posix_spawn_file_actions_addclose(&fa, p[0]);
     /* The child is held until it is in the record, so that no call runs unrecorded; its signals are at their
      * defaults and none is blocked (the manager ignores some). It runs at the manager's priority: a call takes about
-     * 10 ms and no measurable CPU time (measured), and a lower one would let the load starve it. */
+     * 10 ms and no measurable CPU time (measured), and a lower one would let the load starve it here as well. */
     posix_spawnattr_t at;
     posix_spawnattr_init(&at);
     sigset_t all, none;
@@ -540,16 +566,10 @@ static void tick(void)
     int level = dc_tick(&S, &in);
     long want = (long)S.mhz[level] * 1000000L;
     /* 1500 MHz wanted and not reached after three of its sets in a row (each failing, or not taking), while the reads
-     * in between answer and so keep the firmware from counting as stalled: the end, for the guardian's restore (V-03).
-     * A miss counts only when the last set was 1500 MHz: a client's set in between (one it then released within
-     * client_set's 100 ms, which drops the release) starts the count again (Y-01). */
+     * in between answer and so keep the firmware from counting as stalled: the end, for the guardian's restore (V-03;
+     * the count: dc_safe_miss) */
     static int safe_misses;
-    if (want == (long)DC_SAFE_MHZ * 1000000L && (in.rate_hz < 0 || in.rate_hz > want + 1000000L) &&
-        (safe_misses == 0 || last_set_hz == want))
-        safe_misses++;
-    else
-        safe_misses = 0;
-    if (safe_misses > 3) {
+    if (dc_safe_miss(&safe_misses, want, in.rate_hz, last_set_hz)) {
         fprintf(stderr, "dvfsmgr: %d MHz set three times and not reached: ending for the restore\n", DC_SAFE_MHZ);
         safe_call = 1;
         fw_set_rate(want);
@@ -734,7 +754,7 @@ static int restore(int force)
     safe_call = 1;
     int stuck = kill_calls();
     if (stuck) /* a set still in the driver could land after ours: set anyway, but not confirmed, so that the
-                * guardian sets again every 5 s until none is left */
+                * guardian sets again until it is confirmed (every 5 s, 120 times, then every 60 s) */
         fprintf(stderr, "dvfsmgr: %d firmware call(s) did not end (%s): restore not confirmable\n", stuck, KIDS_FILE);
     unsigned v;
     int ok = fw_set_rate((long)DC_SAFE_MHZ * 1000000L) == 0;
