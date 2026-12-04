@@ -200,7 +200,7 @@ int main(void)
           strstr(buf, "lowest_only none\n") && strstr(buf, "clients none\n"));
     CHECK(dc_text(&s, buf, 16) == 15 && buf[15] == 0); /* truncation stays inside the buffer */
 
-    /* DH09 1500 MHz wanted and not reached: the fourth miss in a row ends; a set of another rate in between, a
+    /* DH11 1500 MHz wanted and not reached: the fourth miss in a row ends; a set of another rate in between, a
      * reading of 1500 MHz or another rate wanted starts the count again; the first miss after that counts */
     {
         const long lo = 1500000000L, hi = 2400000000L;

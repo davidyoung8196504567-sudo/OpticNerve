@@ -96,24 +96,31 @@ static int safe_call; /* set while the 1500 MHz set and its reading are made: th
 
 /* The record: one line of 10 digits for each slot (0 when free), always written whole with one write() at its
  * start, which /dev/shmem serves as one message, and read with one read(): it is never seen half written, without a
- * rename. A process that writes it first takes the file there when it is root's regular file of the record's size
- * with one link, and writes it in place, so that a record that cannot be written again is kept; otherwise it makes
- * it anew (O_EXCL after the unlink: /dev/shmem has no symbolic links, and its sticky bit keeps other users from
- * removing or replacing root's files). It is removed when no call is left. */
+ * rename. A process that writes it takes the file there when it is root's regular file of the record's size with
+ * one link, and writes it in place; it makes it anew (O_EXCL after the unlink: /dev/shmem has no symbolic links, and
+ * its sticky bit keeps other users from removing or replacing root's files) only when no file is there or the one
+ * there is not such a file, so that a record that cannot be opened or written is kept. It is removed when no call is
+ * left. */
 #define REC_LINE 11
 static int rec_fd = -1;
 static int rec_dirty; /* the last write failed: written again each tick until it is not */
 
 /* The record there, open for writing in place, when it is root's regular file of the record's size with one link;
- * else -1. */
+ * -1 when no file is there or the one there is not such a file (to be made anew); -2 when it could not be told
+ * (an open or fstat failing otherwise: errno), so that it is kept. */
 static int rec_open_existing(void)
 {
     int fd = open(KIDS_FILE, O_RDWR | O_CLOEXEC);
     struct stat st;
     if (fd < 0)
-        return -1;
-    if (fstat(fd, &st) == 0 && st.st_uid == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1 &&
-        st.st_size == REC_LINE * NKIDS)
+        return errno == ENOENT ? -1 : -2;
+    if (fstat(fd, &st) != 0) {
+        int e = errno;
+        close(fd);
+        errno = e;
+        return -2;
+    }
+    if (st.st_uid == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1 && st.st_size == REC_LINE * NKIDS)
         return fd;
     close(fd);
     return -1;
@@ -125,8 +132,13 @@ static int kids_save(void)
     for (int i = 0; i < NKIDS; i++)
         snprintf(b + i * REC_LINE, REC_LINE + 1, "%010d\n", kids[i]);
     for (int t = 0; t < 4; t++) {
-        if (rec_fd < 0 && t < 2)
+        if (rec_fd < 0) {
             rec_fd = rec_open_existing();
+            if (rec_fd == -2) { /* not known to be replaceable: kept */
+                rec_fd = -1;
+                break;
+            }
+        }
         if (rec_fd < 0) { /* someone else's file made between the unlink and the open: again */
             unlink(KIDS_FILE);
             rec_fd = open(KIDS_FILE, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
@@ -145,7 +157,7 @@ static int kids_save(void)
             errno = EIO;
         else if (errno == ENOMEM || errno == ENOSPC) /* a new file would fare no better: the old one is kept */
             break;
-        if (t == 1) { /* twice on the file as it is, then a new one: the record stays until then */
+        if (t == 1) { /* twice on this descriptor, then the file opened again (made anew only as above) */
             close(rec_fd);
             rec_fd = -1;
         }

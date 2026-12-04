@@ -17,9 +17,9 @@ Sets the Raspberry Pi 5's ARM clock under QNX 8.0 among a table of levels, and s
   thread. `dvfsmgr.sh`'s guardian runs at 65, above the manager.
   Not covered (accepted): the firmware calls can wait while threads at priority 63 keep every CPU busy, so the cap,
   the samples and the guardian's restore wait for such a load to end; the firmware's own thermal throttling applies
-  all the same. (Such a load holds up the rest of the system as well.) A load like that lasting over 25 s stops the
-  heartbeat, so the guardian kills the manager and restores 1500 MHz once the load ends; no manager runs after that
-  until the next `start`.
+  all the same. (Such a load holds up the rest of the system as well.) A load like that lasting long enough can end
+  the manager (by the guardian's watchdog, or by its own exit for a firmware that does not answer); 1500 MHz is then
+  restored once the load ends, and no manager runs until the next `start`.
 - **Auto** (the default mode): the busiest CPU above 80 % goes to the highest level allowed; below 30 % for 2 s
   goes one level down. With no load input, Auto holds the lowest level.
 - **A fixed level** is QNX's semi-automatic mode: `DVFS_DEVCTL_SET_MODE` with `DVFS_MODE_SEMI`, then
@@ -45,7 +45,8 @@ Sets the Raspberry Pi 5's ARM clock under QNX 8.0 among a table of levels, and s
 - **The guardian's restore** tries every 5 s, 120 times, then every 60 s until it is confirmed. Meanwhile `start`
   and `restore` are refused, and `stop` gives up after 60 s. To end a restore that is never confirmed (a firmware
   refusing 1500 MHz, a call that does not end), kill the guardian with `kill -KILL`, its process ID being in
-  `/dev/shmem/dvfsmgr-guard.pid`; the next `start` takes over the stale file.
+  `/dev/shmem/dvfsmgr-guard.pid`, and then any restore it left running (`dvfsmgr-rpi5 -r -f` in `pidin -f A`)
+  before the next `start`, which takes over the stale file.
 - **Manual mode** is refused with `ENOTSUP`. Notification pulses are not sent; both status texts carry what they
   would.
 

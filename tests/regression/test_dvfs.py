@@ -155,7 +155,7 @@ def dvfs(target, dvfs_build):
 
 
 def test_dvfs_core_test(dvfs):
-    """DH01-DH08: the policy core's own checks, on the target."""
+    """DH01-DH11: the policy core's own checks, on the target."""
     rc, out = ssh(f"{dvfs}/dvfs_core_test")
     assert rc == 0 and out.strip().startswith("PASS"), out[-1500:]
 
@@ -287,7 +287,7 @@ def test_quick_set_and_release(dvfs):
     dropped by the 100 ms limit on client sets), about three times a second for about 9 s: the manager does not take
     that for a firmware that does not set 1500 MHz: it stays up, and the clock is at 1500 MHz afterwards (Y-01). On
     the Pi the requests are spaced by the firmware calls and the release was not seen dropped, so this keeps the
-    behaviour but did not fail without the fix; the count itself is checked by core_test (DH09)."""
+    behaviour but did not fail without the fix; the count itself is checked by core_test (DH11)."""
     mark = f"=== test_quick_set_and_release {uuid.uuid4().hex[:8]}"
     mark_log(mark)
     pid = ext(dvfs)["manager_pid"]
