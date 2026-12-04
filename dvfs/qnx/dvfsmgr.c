@@ -94,10 +94,9 @@ static pid_t kids[NKIDS];
 static int safe_call; /* set while the 1500 MHz set and its reading are made: they may take the kept slot */
 
 /* The record: one line of 10 digits for each slot (0 when free), always written whole with one write() at its
- * start, which /dev/shmem serves as one message, and read with one read(): it is never seen half written. (A new
- * file renamed over it is not possible: rename() on /dev/shmem fails with ENOSYS, measured.) It is made anew by each
- * process that writes it (O_EXCL after the unlink: /dev/shmem has no symbolic links, and its sticky bit keeps other
- * users from removing or replacing root's files), and removed when no call is left. */
+ * start, which /dev/shmem serves as one message, and read with one read(): it is never seen half written, without a
+ * rename. It is made anew by each process that writes it (O_EXCL after the unlink: /dev/shmem has no symbolic links,
+ * and its sticky bit keeps other users from removing or replacing root's files), and removed when no call is left. */
 #define REC_LINE 11
 static int rec_fd = -1;
 
@@ -106,7 +105,7 @@ static int kids_save(void)
     char b[REC_LINE * NKIDS + 1];
     for (int i = 0; i < NKIDS; i++)
         snprintf(b + i * REC_LINE, REC_LINE + 1, "%010d\n", kids[i]);
-    for (int t = 0; t < 3; t++) {
+    for (int t = 0; t < 4; t++) {
         if (rec_fd < 0) { /* someone else's file made between the unlink and the open: again */
             unlink(KIDS_FILE);
             rec_fd = open(KIDS_FILE, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
@@ -115,8 +114,10 @@ static int kids_save(void)
         }
         if (pwrite(rec_fd, b, REC_LINE * NKIDS, 0) == REC_LINE * NKIDS)
             return 0;
-        close(rec_fd);
-        rec_fd = -1;
+        if (t == 1) { /* twice on the file as it is, then a new one: the record stays until then */
+            close(rec_fd);
+            rec_fd = -1;
+        }
     }
     fprintf(stderr, "dvfsmgr: the record %s not written: %s\n", KIDS_FILE, strerror(errno));
     return -1;
@@ -292,7 +293,8 @@ static int fw_call(unsigned tag, int bufbytes, int reqbytes, const unsigned *val
         return -1;
     }
     kids[slot] = pid;
-    if (kids_save() != 0) { /* not recorded, it could not be ended by a restore: it does not run */
+    if (kids_save() != 0 && !safe_call) { /* not recorded, it could not be ended by a restore: it does not run
+                                            * (the 1500 MHz set and its reading run all the same) */
         kill(pid, SIGKILL);
         close(p[0]);
         for (int i = 0; i < 200; i++) {
@@ -526,6 +528,19 @@ static void tick(void)
     }
     int level = dc_tick(&S, &in);
     long want = (long)S.mhz[level] * 1000000L;
+    /* 1500 MHz wanted and not reached after three sets in a row (each failing, or not taking), while the reads in
+     * between answer and so keep the firmware from counting as stalled: the end, for the guardian's restore (V-03) */
+    static int safe_misses;
+    if (want == (long)DC_SAFE_MHZ * 1000000L && (in.rate_hz < 0 || in.rate_hz > want + 1000000L))
+        safe_misses++;
+    else
+        safe_misses = 0;
+    if (safe_misses > 3) {
+        fprintf(stderr, "dvfsmgr: %d MHz set three times and not reached: ending for the restore\n", DC_SAFE_MHZ);
+        safe_call = 1;
+        fw_set_rate(want);
+        exit(3);
+    }
     if (in.rate_hz < 0 || labs(in.rate_hz - want) > 1000000L)
         fw_set_rate(want);
     if (verbose)
@@ -746,6 +761,7 @@ static void on_signal(int sig)
 int main(int argc, char **argv)
 {
     int mhz[DC_MAX_LEVELS] = {2400, 1500}, n = 2, off_c = 70, on_c = 65, prio = 64, c;
+    signal(SIGCHLD, SIG_DFL); /* an ignored SIGCHLD would reap the calls before their waitpid, in -r too */
     if (argc >= 2 && !strcmp(argv[1], "-r"))
         return restore(argc == 3 && !strcmp(argv[2], "-f"));
     while ((c = getopt(argc, argv, "l:t:p:v")) != -1) {
@@ -795,7 +811,6 @@ int main(int argc, char **argv)
         sigaction(SIGHUP, &sa, NULL);
     sigaction(SIGQUIT, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
-    signal(SIGCHLD, SIG_DFL); /* an ignored SIGCHLD would reap the calls before their waitpid */
     dc_init(&S, mhz, n);
     S.off_mc = off_c * 1000;
     S.on_mc = on_c * 1000;

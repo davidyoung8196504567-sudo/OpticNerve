@@ -32,7 +32,7 @@ Sets the Raspberry Pi 5's ARM clock under QNX 8.0 among a table of levels, and s
   seen), it kills the manager and restores 1500 MHz without waiting for its end. Not covered: a stall of the storage
   the programs and the log are on (`/data`), which blocks the guardian's restore as well.
 - **Firmware calls** are `vcmailbox` processes, each recorded in `/dev/shmem/dvfsmgr-rpi5.calls` (root's, one line
-  per slot, written whole in place: `rename()` is not available on `/dev/shmem`) before it is let run, so that a
+  per slot, written whole in place by one write) before it is let run, so that a
   restore can end a call that an earlier manager left; a call that cannot be recorded is not run.
 - **Manual mode** is refused with `ENOTSUP`. Notification pulses are not sent; both status texts carry what they
   would.

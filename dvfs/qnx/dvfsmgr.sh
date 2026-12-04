@@ -53,12 +53,13 @@ calls_left() {
     done <$CALLS
     return 1
 }
-# put PID FILE: a new file, or none (noclobber); a file left there is removed first only when it is someone else's or
-# its process ID is not a guardian's, so that a guardian's file is never taken over
+# put PID FILE: a new file, or none (noclobber, which takes only a regular file that is not there); anything there
+# but root's regular file naming a live guardian is removed first, so that a guardian's file is never taken over
 put() {
-    (set -C; echo "$1" >"$2") 2>/dev/null && return 0
-    [ -O "$2" ] && is_guard "$(pid_in "$2")" && return 1
-    rm -f "$2" && (set -C; echo "$1" >"$2") 2>/dev/null
+    if [ -e "$2" ] && ! { [ -f "$2" ] && [ -O "$2" ] && is_guard "$(pid_in "$2")"; }; then
+        rm -f "$2"
+    fi
+    (set -C; echo "$1" >"$2") 2>/dev/null
 }
 
 # restore TRIES [-f|-] [on]: up to TRIES tries 5 s apart; with "on" (the guardian's only), then each 60 s while a call
@@ -144,7 +145,8 @@ guard)
         fi
         if [ $quiet -gt 25 ] || [ $passes -ge 13 ]; then
             kill -KILL $mgr # first, and the restore next: the log is on storage that may itself be what stalls
-            hung=$(date +%s)
+            hung=1
+            killed=$SECONDS
             break
         fi
     done
@@ -154,7 +156,7 @@ guard)
         restore 120 - on
     else
         restore 120 -f on
-        echo "=== manager silent for over 25 s (sample ${b:-none}) at $hung, $(date -u); killed it then"
+        echo "=== manager silent for over 25 s (sample ${b:-none}) at $(($(date +%s) - (SECONDS - killed))), $(date -u); killed it then"
         kill -0 $mgr 2>/dev/null && echo "=== manager $mgr did not end after KILL: /dev/dvfs stays and its clients wait"
     fi
     # the record of the manager stays while it is there, so that running() never looks at a /dev/dvfs it may block

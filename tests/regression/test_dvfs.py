@@ -114,12 +114,24 @@ def wait_for(pred, secs, step=0.5):
     return pred()
 
 
+def procs(*names):
+    """How many of the target's processes, root's too, have one of the names in their program or arguments; pidin
+    must answer (a failed one is not taken for none: V-09)."""
+    rc, out = ssh("rs pidin -f anA")
+    assert rc == 0 and "procnto" in out, f"pidin did not answer: {out}"
+    return sum(1 for line in out.splitlines() if any(n in line for n in names))
+
+
+def gone(pid):
+    """The process has ended (as root, which sees every process)."""
+    return "gone" in ssh(f"rs sh -c 'test -e /proc/{pid}/exefile && echo alive || echo gone'")[1]
+
+
 @pytest.fixture(scope="module")
 def dvfs(target, dvfs_build):
     """The four programs in a folder of their own on the target, the manager running with four levels; afterwards the
     manager stopped, the clock checked at 1500 MHz and the folder removed."""
-    rc, out = ssh("pidin -f an | grep -c -e '[d]vfsmgr-rpi5' -e '[p]ower_panel'")
-    if out.strip() not in ("", "0"):
+    if procs("dvfsmgr-rpi5", "power_panel", "dvfsmgr.sh"):
         pytest.skip("a DVFS manager or power panel is already running on the target")
     work = f"/data/home/{os.environ['ON_LOGIN_USER']}/dvfstest-{uuid.uuid4().hex[:12]}"
     rc, out = ssh(f"mkdir {work}")
@@ -167,27 +179,37 @@ def test_refused_while_a_manager_runs(dvfs):
     assert ext(dvfs).get("manager_pid") == ssh("cat /dev/shmem/dvfsmgr-rpi5.pid")[1].strip(), "the manager changed"
 
 
+class HeldTick(AssertionError):
+    """The samples stopped while a load at 63 ran (V-01)."""
+
+
+@pytest.mark.xfail(strict=True, raises=HeldTick,
+                   reason="R-003 V-01: open, David's decision")
 def test_cap_runs_under_load_at_63(dvfs):
-    """DP: load at priority 63 FIFO (the highest an unprivileged thread can have) on every CPU, for 3 to 5 s, does
-    not stop the samples: they go on once a second. The load ends itself (a counted loop; ssh is starved meanwhile),
-    and each loop writes its start and end, which show that it ran for 2 s or more within the samples' time. The
-    largest gap between heartbeats so far is published and under 8 s (4.6 to 5.4 s measured; M-06, K-08, S-12)."""
+    """DP: load at priority 63 FIFO (the highest an unprivileged thread can have) on every CPU, for about 8 s, does
+    not stop the samples: no gap between heartbeats over 2.5 s (the largest so far is published). The load ends itself
+    (a counted loop; ssh is starved meanwhile), and each loop writes its start and end: all four ran for 2 s or more,
+    at the same time, within the test's time (M-06, K-08, S-12, V-04, V-10)."""
     done = f"{dvfs}/load.times"
     ssh(f"rm -f {done}")
-    s0, t0 = int(ext(dvfs)["sample"]), time.monotonic()
+    e = ext(dvfs)
+    assert int(e["beat_gap_max_ms"]) < 2500, f"a gap over 2.5 s before the load: {e}"
+    t0 = time.monotonic()
     e0 = int(ssh("date +%s")[1])
     load = (r'for c in 1 2 3 4; do on -p 63f sh -c "s=\$(date +%s); i=0; while [ \$i -lt 600000 ]; do i=\$((i + 1)); '
             r'done; echo \$s \$(date +%s) >> ' + done + r'" & done; wait')
     ssh(f"(nohup sh -c '{load}' > /dev/null 2>&1 < /dev/null &) > /dev/null 2>&1 < /dev/null")
     time.sleep(8)
+    assert wait_for(lambda: len(ssh(f"cat {done}")[1].split()) == 8, 20, step=1), "the load did not end"
     e = ext(dvfs)
-    s1, t1 = int(e["sample"]), time.monotonic()
+    t1 = time.monotonic()
     times = [tuple(map(int, line.split())) for line in ssh(f"cat {done}; rm -f {done}")[1].splitlines() if line.strip()]
     assert len(times) == 4, f"the load did not run on all 4 CPUs: {times}"
     assert all(b - a >= 2 and e0 <= a and b <= e0 + (t1 - t0) + 1 for a, b in times), (e0, times)
-    assert s1 - s0 >= (t1 - t0) - 2.5, f"{s1 - s0} samples in {t1 - t0:.1f} s under load at 63"
-    assert 0 < int(e["beat_gap_max_ms"]) < 8000 and 0 < int(e["tick_max_ms"]) < 8000, e
+    assert max(a for a, b in times) < min(b for a, b in times), f"the loops did not run at the same time: {times}"
     print(f"tick_max_ms {e['tick_max_ms']} beat_gap_max_ms {e['beat_gap_max_ms']}")
+    if int(e["beat_gap_max_ms"]) > 2500:
+        raise HeldTick(f"a gap of {e['beat_gap_max_ms']} ms between heartbeats under load at 63: {e}")
 
 
 def test_stop_by_term(dvfs):
@@ -404,10 +426,10 @@ def test_fake_firmware(dvfs, dvfs_build):
         # an orphaned call in the record, as an earlier manager would leave it
         rc, out = ssh(f"chmod 755 {f}/* && echo hang > {f}/mode && "
                       f"rs sh -c '{f}/vcmailbox 0x00030002 8 8 3 0 & echo $! > /dev/shmem/dvfsmgr-rpi5.calls'; "
-                      f"sleep 1; echo ok > {f}/mode; rs {f}/dvfsmgr-rpi5 -r 2>&1; echo rc=$?; "
-                      f"rs pidin -f an | grep -c '[d]vfsfake/vcmailbox'; cat {f}/rate")
+                      f"sleep 1; echo ok > {f}/mode; rs {f}/dvfsmgr-rpi5 -r 2>&1; echo rc=$?; cat {f}/rate")
         assert "rc=0" in out and "restore confirmed 1500 MHz" in out, out
-        assert out.split()[-2:] == ["0", "1500000000"], f"the orphan was not ended or the rate not set: {out}"
+        assert out.split()[-1] == "1500000000", f"the rate was not set: {out}"
+        assert procs("dvfsfake/vcmailbox") == 0, "the orphan was not ended"
         # the stall
         def guardian_gone():
             return ssh("rs sh -c 'test -e /dev/shmem/dvfsmgr-guard.pid'")[0] != 0
@@ -423,7 +445,7 @@ def test_fake_firmware(dvfs, dvfs_build):
         assert wait_for(lambda: log_since(mark).count("restored 1500 MHz") >= 1 and guardian_gone(), 30, step=2), \
             log_since(mark)
         assert ssh(f"cat {f}/rate")[1].strip() == "1500000000"
-        assert ssh("rs pidin -f an | grep -c '[d]vfsfake/vcmailbox'")[1].strip() == "0", "a stand-in call was left"
+        assert procs("dvfsfake/vcmailbox") == 0, "a stand-in call was left"
         # a call in the record when the manager is killed
         mark2 = f"=== test_fake_firmware kill {uuid.uuid4().hex[:8]}"
         mark_log(mark2)
@@ -439,16 +461,20 @@ def test_fake_firmware(dvfs, dvfs_build):
         assert m and int(m.group(1)) and "dvfsfake/vcmailbox" in out, f"the record does not name the call: {out}"
         call = m.group(1)
         assert wait_for(lambda: "manager ended with" in log_since(mark2), 10, step=1), log_since(mark2)
-        assert wait_for(lambda: ssh(f"rs pidin -p {call} -f A")[1].count("vcmailbox") == 0, 10, step=1), \
-            f"the guardian's restore did not end call {call}"
+        assert wait_for(lambda: gone(call), 10, step=1), f"the guardian's restore did not end call {call}"
         ssh(f"echo ok > {f}/mode")
         assert wait_for(lambda: "restored 1500 MHz" in log_since(mark2) and guardian_gone(), 30, step=2), \
             log_since(mark2)
         assert ssh(f"cat {f}/rate")[1].strip() == "1500000000"
     finally:
+        # a fake guardian still there after a minute is ended before its folder goes (V-11)
         ssh(f"echo ok > {f}/mode; test -e /dev/dvfs && rs sh {f}/dvfsmgr.sh stop; "
             f"i=0; while rs sh -c 'test -e /dev/shmem/dvfsmgr-guard.pid' && [ $i -lt 30 ]; do sleep 2; i=$((i+1)); done; "
+            f"g=$(rs cat /dev/shmem/dvfsmgr-guard.pid 2>/dev/null); "
+            f"[ -n \"$g\" ] && rs pidin -p $g -f A | grep -q 'dvfsfake/dvfsmgr.sh guard' && "
+            f"{{ rs kill -KILL $g; rs rm -f /dev/shmem/dvfsmgr-guard.pid /dev/shmem/dvfsmgr-rpi5.pid; }}; "
             f"rm -rf {f}")
+        assert procs("dvfsfake/") == 0, "a fake manager, guardian or call was left"
         assert firmware_hz() == 1500000000
         start_again(dvfs)
 
