@@ -5,45 +5,67 @@
 #   dvfsmgr.sh stop                      end it (SIGTERM, then KILL after 10 s), wait for the guardian's restore,
 #                                        then restore and confirm 1500 MHz once more
 #   dvfsmgr.sh restore                   set the ARM clock to 1500 MHz through the firmware now (no manager running)
-#   dvfsmgr.sh status                    the processes and /dev/dvfs_ext
+#   dvfsmgr.sh status                    the processes, the heartbeat and /dev/dvfs_ext
 #
-# The guardian (this script's `guard`, at priority 65 FIFO, above the manager's 64, immune to hangup and SIGTERM) starts the manager, waits
-# for it and restores after any end of it (a crash, a kill -9, the manager ending itself because the firmware stopped
-# answering). The restore is `dvfsmgr-rpi5 -r`: it ends the manager's firmware calls still running, sets 1500 MHz and
-# reads it back twice, each call with a time limit. The guardian tries again every 5 s, 120 times, or until a new
-# manager runs. A manager runs while /dev/dvfs exists; the two process IDs are kept in /dev/shmem. The guardian also
-# watches the manager's heartbeat (the sample number in $BEAT, written each tick): unchanged for 25 s (above the slowest tick, about 18 s: 6 calls of up to 3 s), the manager
-# is killed and the restore runs at once, without waiting for an end that a blocked manager may never reach.
+# The guardian (this script's `guard`, at priority 65 FIFO, above the manager's 64, immune to hangup and SIGTERM)
+# starts the manager, watches it and restores after any end of it (a crash, a kill -9, the manager ending itself
+# because the firmware stopped answering). It also watches the manager's heartbeat (the sample number in $BEAT,
+# written at the end of each tick): unchanged for over 25 s (the slowest healthy gap between beats is about 23 s: 6 calls
+# of up to about 3.2 s, and one client request before the tick), the manager is killed and the restore runs at once,
+# without waiting for an end that a blocked manager may never reach. The restore is `dvfsmgr-rpi5 -r`: it ends the
+# firmware calls still recorded, sets 1500 MHz and reads it back twice, each call with a time limit. The guardian
+# tries every 5 s, 120 times, and after that every 60 s for as long as a call that did not end is recorded (it could
+# still set a rate). Nothing starts the manager again: `start` does. Not covered: a stall of the storage this script,
+# the manager, vcmailbox and the log live on, which blocks the restore as well.
+#
+# The process IDs are in /dev/shmem, written only by root: /dev/shmem has no symbolic links, and its sticky bit keeps
+# other users from removing or replacing root's files there (measured). A file of the same name made first by someone
+# else is removed, and noclobber takes only a new one; a file not owned by root is not read.
 D=$(cd "$(dirname "$0")" && pwd)
 LOG=/data/var/log/dvfsmgr.log
 MGR_PID=/dev/shmem/dvfsmgr-rpi5.pid
 GUARD_PID=/dev/shmem/dvfsmgr-guard.pid
 BEAT=/dev/shmem/dvfsmgr-rpi5.beat
+CALLS=/dev/shmem/dvfsmgr-rpi5.calls
 
-running() { [ -e /dev/dvfs ]; }
-alive() { [ -f "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null; }
+# pid_in FILE: the process ID in FILE, when root wrote it
+pid_in() { [ -f "$1" ] && [ -O "$1" ] && read -r p <"$1" && [ -n "$p" ] && echo "$p"; }
+# is_mgr PID / is_guard PID: the process is there and runs that program (a process ID can be reused)
+is_mgr() { [ -n "$1" ] && grep -q dvfsmgr-rpi5 /proc/"$1"/exefile 2>/dev/null; }
+is_guard() { [ -n "$1" ] && pidin -p "$1" -f a 2>/dev/null | grep -q "dvfsmgr.sh guard"; }
+# a manager runs: the recorded one (also when stopped or hung, when /dev/dvfs cannot be seen), or one serving
+# /dev/dvfs that was started by hand
+running() { is_mgr "$(pid_in $MGR_PID)" || [ -e /dev/dvfs ]; }
+guarded() { is_guard "$(pid_in $GUARD_PID)"; }
+# put PID FILE: a new file, or none
+put() { rm -f "$2" && (set -C; echo "$1" >"$2") 2>/dev/null; }
 
-# restore TRIES [guard]: up to TRIES rounds 5 s apart, at the guardian's priority; as the guardian, it stops when a
-# new manager runs (from the second round: the dead manager's /dev/dvfs can still be seen at the first).
+# restore TRIES [-f]: up to TRIES tries 5 s apart, then each 60 s while a call that did not end is recorded; -f after
+# the guardian has killed a manager that may not have gone yet
 restore() {
     i=0
-    while [ $i -lt "$1" ]; do
-        [ "$2" = guard ] && [ $i -gt 0 ] && running && { echo "dvfsmgr.sh: a new manager runs; restore left to it" >>$LOG; return 0; }
-        if on -p 65f "$D/dvfsmgr-rpi5" -r >>$LOG 2>&1; then
+    while :; do
+        if on -p 65f "$D/dvfsmgr-rpi5" -r $2 >>$LOG 2>&1; then
             echo "dvfsmgr.sh: restored 1500 MHz $(date -u)" >>$LOG
             return 0
         fi
         i=$((i + 1))
-        [ $i -lt "$1" ] && sleep 5
+        if [ $i -lt "$1" ]; then
+            sleep 5
+        elif [ -s $CALLS ]; then
+            sleep 60
+        else
+            break
+        fi
     done
-    echo "dvfsmgr.sh: restore FAILED after $1 tries $(date -u)" >>$LOG
+    echo "dvfsmgr.sh: restore FAILED after $i tries $(date -u)" >>$LOG
     return 1
 }
 
 case "$1" in
 start)
     shift
-    if running || alive $GUARD_PID; then
+    if running || guarded; then
         echo "dvfsmgr.sh: already running (or its guardian is still restoring)"
         exit 1
     fi
@@ -53,59 +75,81 @@ start)
 guard)
     shift
     trap '' HUP TERM # neither the end of the starting session nor a stray TERM ends the guardian (and its restore)
-    echo $$ >$GUARD_PID
+    # one guardian: a second start at the same time finds the file taken and starts nothing
+    if guarded || ! put $$ $GUARD_PID; then
+        echo "=== another guardian runs; not starting $(date -u)"
+        exit 1
+    fi
     echo "=== start $(date -u) $*"
-    "$D/dvfsmgr-rpi5" "$@" &
+    (trap - TERM; exec "$D/dvfsmgr-rpi5" "$@") & # the manager takes TERM (stop's); hangups stay ignored
     mgr=$!
-    echo $mgr >$MGR_PID
+    put $mgr $MGR_PID
+    # Quiet time is summed pass by pass: $SECONDS follows the wall clock, which jumps when it is set (the Pi has no
+    # clock battery), so a pass that seems to take under 0 or over 10 s counts as its 2 s. 13 quiet passes (at least
+    # 26 s of sleep) kill too, whatever the clock says.
     last=x
-    seen=$SECONDS # when the beat last changed, in the shell's seconds
+    quiet=0
+    passes=0
+    prev=$SECONDS
     hung=
-    while kill -0 $mgr 2>/dev/null; do
+    while is_mgr $mgr; do
         sleep 2
+        now=$SECONDS
+        d=$((now - prev))
+        prev=$now
+        [ $d -lt 0 ] || [ $d -gt 10 ] && d=2
         b=
-        read -r b <$BEAT 2>/dev/null
+        [ -O $BEAT ] && read -r b 2>/dev/null <$BEAT
         if [ "$b" != "$last" ]; then
             last=$b
-            seen=$SECONDS
-        elif [ $((SECONDS - seen)) -ge 25 ]; then
+            quiet=0
+            passes=0
+        else
+            quiet=$((quiet + d))
+            passes=$((passes + 1))
+        fi
+        if [ $quiet -gt 25 ] || [ $passes -ge 13 ]; then
             kill -KILL $mgr # first: the log is on storage that may itself be what stalls
             hung=1
-            echo "=== manager silent for 25 s (sample ${b:-none}) $(date -u); killed it, restoring 1500 MHz"
+            echo "=== manager silent for over 25 s (sample ${b:-none}) at $(date +%s), $(date -u); killed it, restoring 1500 MHz"
             break
         fi
     done
-    rm -f $MGR_PID
     if [ -z "$hung" ]; then
         wait $mgr
         echo "=== manager ended with $? $(date -u); restoring 1500 MHz"
-        restore 120 guard
+        restore 120
     else
-        restore 120 # no hand-over: the killed manager's /dev/dvfs can stay while it cannot die
+        i=0
+        while is_mgr $mgr && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
+        is_mgr $mgr && echo "=== manager $mgr did not end after KILL: /dev/dvfs stays and its clients wait; restoring anyway"
+        restore 120 -f
     fi
-    rm -f $GUARD_PID $BEAT
+    [ "$(pid_in $MGR_PID)" = "$mgr" ] && rm -f $MGR_PID $BEAT
+    [ "$(pid_in $GUARD_PID)" = "$$" ] && rm -f $GUARD_PID
     ;;
 stop)
-    if alive $MGR_PID; then
-        kill -TERM "$(cat $MGR_PID)"
+    mgr=$(pid_in $MGR_PID)
+    if is_mgr "$mgr"; then
+        kill -TERM $mgr
         i=0
-        while running && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
-        if running; then
+        while is_mgr $mgr && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
+        if is_mgr $mgr; then
             echo "dvfsmgr.sh: still running after 10 s: killing it"
-            kill -KILL "$(cat $MGR_PID)" 2>/dev/null
+            kill -KILL $mgr
         fi
-    elif running; then
+    elif [ -e /dev/dvfs ]; then
         echo "dvfsmgr.sh: /dev/dvfs exists but no manager process is recorded ($MGR_PID)"
         exit 1
     fi
     i=0 # the guardian's restore first, so that two restores never run at once
-    while alive $GUARD_PID && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
-    alive $GUARD_PID && { echo "dvfsmgr.sh: the guardian is still restoring after 60 s (see $LOG)"; exit 1; }
+    while guarded && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
+    guarded && { echo "dvfsmgr.sh: the guardian is still restoring after 60 s (see $LOG)"; exit 1; }
     restore 3 && echo "dvfsmgr.sh: stopped; $(/system/bin/vcgencmd measure_clock arm 2>/dev/null)" ||
         { echo "dvfsmgr.sh: stopped, but the rate is NOT confirmed at 1500 MHz (see $LOG)"; exit 1; }
     ;;
 restore)
-    if running || alive $GUARD_PID; then
+    if running || guarded; then
         echo "dvfsmgr.sh: a manager or its guardian is running: use stop"
         exit 1
     fi
@@ -113,8 +157,16 @@ restore)
     ;;
 status)
     running && echo "dvfsmgr.sh: running" || echo "dvfsmgr.sh: not running"
-    alive $GUARD_PID && echo "dvfsmgr.sh: guardian $(cat $GUARD_PID)"
-    [ -e /dev/dvfs_ext ] && cat /dev/dvfs_ext
+    guarded && echo "dvfsmgr.sh: guardian $(pid_in $GUARD_PID)"
+    # the status text only from a manager whose beat moves: a hung one would not answer the read
+    b1=
+    [ -O $BEAT ] && read -r b1 2>/dev/null <$BEAT
+    [ -n "$b1" ] && sleep 2 && read -r b2 2>/dev/null <$BEAT
+    if [ -n "$b1" ] && [ "$b1" != "$b2" ]; then
+        cat /dev/dvfs_ext
+    elif [ -n "$b1" ]; then
+        echo "dvfsmgr.sh: the manager's heartbeat has not moved for 2 s (sample $b1)"
+    fi
     ;;
 *)
     echo "usage: dvfsmgr.sh start [options] | stop | restore | status"

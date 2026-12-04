@@ -6,8 +6,8 @@
  *   power_panel [SECS]      runs until closed (the X in the title bar) or killed, or for SECS seconds, with a
  *                           countdown in the title bar
  *
- * Everything comes from the manager's two nodes, read once a second: /dev/dvfs_ext for the values, and /dev/dvfs,
- * held open, for the requests (QNX's DVFS devctls). A level set here is held by that open file, so it ends when the
+ * The values come from the manager's /dev/dvfs_ext and the fan's /dev/fan, read once a second by a thread of their
+ * own (neither has a time limit), and the requests (QNX's DVFS devctls) go through /dev/dvfs, held open. A level set here is held by that open file, so it ends when the
  * panel ends and the manager returns to Auto. Without the manager the panel says so and tries again each second.
  * The text uses the font of agent/demo/panel_draw.h, which has no %, / or degree sign.
  */
@@ -19,6 +19,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -76,16 +77,65 @@ static void layout_buttons(void)
 	}
 }
 
-/* Reads /dev/dvfs_ext; 0 on success. */
+/* The reader thread does every open and read that has no time limit (/dev/dvfs_ext, /dev/dvfs and /dev/fan: a
+ * manager or a fan driver that stops answering), so that the drawing thread, the close box and the SECS end go on. */
+static pthread_mutex_t rlock = PTHREAD_MUTEX_INITIALIZER;
+static char rbuf[4096];
+static int rlen, rfan = -1;
+static double rat = -100; /* when the reader last read the status */
+
+static void *reader(void *arg)
+{
+	(void)arg;
+	for (;;) {
+		char b[sizeof rbuf];
+		ssize_t n = -1;
+		int fd = open("/dev/dvfs_ext", O_RDONLY | O_CLOEXEC);
+		if (fd >= 0) {
+			n = read(fd, b, sizeof b - 1);
+			close(fd);
+		}
+		int f = -1;
+		fd = open("/dev/fan", O_RDONLY | O_CLOEXEC);
+		if (fd >= 0) {
+			char fb[16] = { 0 };
+			if (read(fd, fb, sizeof fb - 1) > 0)
+				f = atoi(fb);
+			close(fd);
+		}
+		pthread_mutex_lock(&rlock);
+		int need = dvfs_fd < 0;
+		pthread_mutex_unlock(&rlock);
+		int dfd = n > 0 && need ? open("/dev/dvfs", O_RDWR | O_CLOEXEC) : -1;
+		pthread_mutex_lock(&rlock);
+		if (n > 0) {
+			memcpy(rbuf, b, (size_t)n);
+			rlen = (int)n;
+			rat = now_s();
+			if (dfd >= 0)
+				dvfs_fd = dfd;
+		} else if (dvfs_fd >= 0) { /* the manager went away: open it again when it is back */
+			close(dvfs_fd);
+			dvfs_fd = -1;
+		}
+		rfan = f;
+		pthread_mutex_unlock(&rlock);
+		sleep(1);
+	}
+	return NULL;
+}
+
+/* Takes the reader's last status; 0 when it is under 3 s old. */
 static int read_status(void)
 {
-	int fd = open("/dev/dvfs_ext", O_RDONLY);
-	if (fd < 0)
-		return -1;
-	char buf[4096];
-	ssize_t n = read(fd, buf, sizeof buf - 1);
-	close(fd);
-	if (n <= 0)
+	char buf[sizeof rbuf];
+	pthread_mutex_lock(&rlock);
+	int n = rlen;
+	memcpy(buf, rbuf, (size_t)n);
+	fan = rfan;
+	double at = rat;
+	pthread_mutex_unlock(&rlock);
+	if (n <= 0 || now_s() - at > 3)
 		return -1;
 	buf[n] = 0;
 	int old_n = nlevels, old_mhz0 = mhz[0];
@@ -142,15 +192,6 @@ static int read_status(void)
 			}
 		}
 	}
-	/* the fan from its driver: the manager does not read it (no time limit there) */
-	fan = -1;
-	int ffd = open("/dev/fan", O_RDONLY | O_CLOEXEC);
-	if (ffd >= 0) {
-		char fb[16] = { 0 };
-		if (read(ffd, fb, sizeof fb - 1) > 0)
-			fan = atoi(fb);
-		close(ffd);
-	}
 	if (nlevels != old_n || mhz[0] != old_mhz0)
 		layout_buttons();
 	if (nhist == HIST) {
@@ -163,25 +204,29 @@ static int read_status(void)
 	return 0;
 }
 
-static int send(int cmd, int reql)
+/* A request; it waits for the manager (a hung one is ended by dvfsmgr.sh's watchdog within about 30 s). */
+static int send(int fd, int cmd, int reql)
 {
 	dvfs_data_t d = { reql, 0, getpid() };
-	return devctl(dvfs_fd, cmd, &d, sizeof d, NULL);
+	return devctl(fd, cmd, &d, sizeof d, NULL);
 }
 
 static void press(const struct button *b)
 {
 	int e;
-	if (dvfs_fd < 0) {
+	pthread_mutex_lock(&rlock);
+	int fd = dvfs_fd;
+	pthread_mutex_unlock(&rlock);
+	if (fd < 0) {
 		snprintf(message, sizeof message, "No DVFS Manager");
 		return;
 	}
 	if (b->cmd < 0) {
-		e = send(DVFS_DEVCTL_SET_MODE, DVFS_MODE_AUTO);
+		e = send(fd, DVFS_DEVCTL_SET_MODE, DVFS_MODE_AUTO);
 	} else {
-		e = send(DVFS_DEVCTL_SET_MODE, DVFS_MODE_SEMI);
+		e = send(fd, DVFS_DEVCTL_SET_MODE, DVFS_MODE_SEMI);
 		if (!e)
-			e = send(DVFS_DEVCTL_SET_PWR_LVL, b->cmd);
+			e = send(fd, DVFS_DEVCTL_SET_PWR_LVL, b->cmd);
 	}
 	if (e == EBUSY)
 		snprintf(message, sizeof message, "Refused: Another Client Holds The Level");
@@ -361,19 +406,19 @@ int main(int argc, char **argv)
 
 	screen_event_t ev;
 	screen_create_event(&ev);
+	pthread_t rt;
+	if (pthread_create(&rt, NULL, reader, NULL) != 0) {
+		perror("power_panel: reader thread");
+		return 1;
+	}
+	pthread_detach(rt);
 	double t0 = now_s(), next = 0;
 	end_at = secs ? t0 + secs : 0;
 	int closed = 0, last_buttons = 0, changed = 1;
 	while (!closed && (!secs || now_s() - t0 < secs)) {
 		if (now_s() >= next) {
 			next = now_s() + 1.0;
-			if (dvfs_fd < 0)
-				dvfs_fd = open("/dev/dvfs", O_RDWR);
 			have_status = read_status() == 0;
-			if (!have_status && dvfs_fd >= 0) { /* the manager went away: open it again when it is back */
-				close(dvfs_fd);
-				dvfs_fd = -1;
-			}
 			changed = 1;
 		}
 		if (changed) {

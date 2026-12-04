@@ -2,8 +2,10 @@
  * (<hw/dvfs_api.h>) on /dev/dvfs, with a key-value status on /dev/dvfs_ext.
  *
  *   dvfsmgr-rpi5 [-l 2400,1500] [-t off_c,on_c] [-p prio] [-v]
- *   dvfsmgr-rpi5 -r      the restore: ends this manager's firmware calls still running (abandoned or orphaned), sets
- *                        1500 MHz and reads it back twice, 1 s apart; exit status 0 only when both read 1500 MHz
+ *   dvfsmgr-rpi5 -r [-f] the restore: ends this manager's firmware calls still running (abandoned or orphaned), sets
+ *                        1500 MHz and reads it back twice, 1 s apart; exit status 0 only when both read 1500 MHz and
+ *                        no recorded call is left. It refuses while a manager runs, unless -f (dvfsmgr.sh's guardian,
+ *                        after it has killed the manager)
  *
  * Runs as root (it reads the CPU idle times of process 1 and attaches under /dev). The firmware is reached through
  * /system/bin/vcmailbox, one child per transaction with a 1 s limit. It runs FIFO at -p (default 64, the first
@@ -51,7 +53,9 @@ _Static_assert((unsigned)DVFS_DEVCTL_SET_MIN == 0x800C0600u && (unsigned)DVFS_DE
                    (unsigned)DVFS_DEVCTL_RUN_MIN == 0x800C0606u,
                "DVFS request values");
 
+#ifndef VCMAILBOX /* make fake sets another, for the tests */
 #define VCMAILBOX "/system/bin/vcmailbox"
+#endif
 #define TAG_GET_RATE 0x00030002
 #define TAG_GET_MEASURED 0x00030047
 #define TAG_GET_VOLT 0x00030003
@@ -81,43 +85,77 @@ static int stop_coid = -1; /* the signal handler's pulse wakes the receive, so t
 /* The firmware calls in flight or abandoned, by process ID, also in KIDS_FILE: a set that lands late would undo a
  * restore, so the restore (-r, and the manager's own end) kills them first. */
 #define KIDS_FILE "/dev/shmem/dvfsmgr-rpi5.calls"
+#define KIDS_NEW "/dev/shmem/dvfsmgr-rpi5.calls.new"
+#define MGR_PID_FILE "/dev/shmem/dvfsmgr-rpi5.pid" /* written by dvfsmgr.sh */
 #define BEAT_SHM "/dvfsmgr-rpi5.beat" /* /dev/shmem/dvfsmgr-rpi5.beat */
 static char *beat;                    /* mapped once: writing it is a store, not a kernel call that could block */
 #define MAX_KIDS 16
 static pid_t kids[MAX_KIDS];
 
+/* The record is written whole to a new file and renamed over the old one, so that it is never seen half written.
+ * (/dev/shmem has no symbolic links, and its sticky bit keeps other users from removing root's files; a file of the
+ * same name that someone made first is removed, and O_EXCL takes only a new one.) */
 static void kids_save(void)
 {
-    FILE *f = fopen(KIDS_FILE, "w");
-    if (!f)
+    unlink(KIDS_NEW);
+    int fd = open(KIDS_NEW, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd < 0)
         return;
+    char b[16 * MAX_KIDS];
+    int len = 0;
     for (int i = 0; i < MAX_KIDS; i++)
         if (kids[i])
-            fprintf(f, "%d\n", kids[i]);
-    fclose(f);
+            len += snprintf(b + len, sizeof b - (size_t)len, "%d\n", kids[i]);
+    int ok = write(fd, b, (size_t)len) == len;
+    close(fd);
+    if (ok)
+        rename(KIDS_NEW, KIDS_FILE);
+    else
+        unlink(KIDS_NEW);
 }
 
-static void kids_set(pid_t old, pid_t now)
+/* 0 when it was there and is now set (or cleared); -1 when the table is full. */
+static int kids_set(pid_t old, pid_t now)
 {
     for (int i = 0; i < MAX_KIDS; i++)
         if (kids[i] == old) {
             kids[i] = now;
-            break;
+            kids_save();
+            return 0;
         }
-    kids_save();
+    return -1;
 }
 
-/* 1 while the process is a vcmailbox (a process ID can be reused). */
-static int is_call(pid_t pid)
+/* 1 while the process runs the program named (a process ID can be reused); only a process that is not there
+ * (ENOENT, ESRCH) or runs another program counts as gone: any other error counts as still there. */
+static int runs(pid_t pid, const char *name)
 {
     char path[64], exe[256] = {0};
     snprintf(path, sizeof path, "/proc/%d/exefile", pid);
-    int fd = open(path, O_RDONLY);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0)
-        return 0;
+        return errno != ENOENT && errno != ESRCH;
     ssize_t n = read(fd, exe, sizeof exe - 1);
     close(fd);
-    return n > 0 && strstr(exe, "vcmailbox") != NULL;
+    return n <= 0 || strstr(exe, name) != NULL;
+}
+
+static int is_call(pid_t pid)
+{
+    return runs(pid, "vcmailbox");
+}
+
+/* The calls abandoned earlier that have ended since: reaped and dropped from the record (G-10). */
+static void reap_abandoned(void)
+{
+    int changed = 0, st;
+    for (int i = 0; i < MAX_KIDS; i++)
+        if (kids[i] && (waitpid(kids[i], &st, WNOHANG) == kids[i] || !is_call(kids[i]))) {
+            kids[i] = 0;
+            changed = 1;
+        }
+    if (changed)
+        kids_save();
 }
 
 /* Kills every recorded call (each process ID once), then waits up to 1 s in all for them to go; keeps only the
@@ -137,11 +175,12 @@ static int kill_calls(void)
     pid_t all[2 * MAX_KIDS];
     int n = 0, pid;
     FILE *f = fopen(KIDS_FILE, "r");
-    if (f) {
+    struct stat fst;
+    if (f && fstat(fileno(f), &fst) == 0 && fst.st_uid == 0) /* only root's record */
         while (fscanf(f, "%d", &pid) == 1)
             n = add_pid(all, n, pid);
+    if (f)
         fclose(f);
-    }
     for (int i = 0; i < MAX_KIDS; i++)
         n = add_pid(all, n, kids[i]);
     memset(kids, 0, sizeof kids);
@@ -164,10 +203,12 @@ static int kill_calls(void)
     for (int i = 0; i < n; i++)
         if (all[i] && left < MAX_KIDS)
             kids[left++] = all[i];
-    if (left)
+    if (left) {
         kids_save();
-    else
+    } else {
         unlink(KIDS_FILE);
+        unlink(KIDS_NEW); /* one a killed manager left half made */
+    }
     return left;
 }
 
@@ -193,6 +234,13 @@ static int fw_call(unsigned tag, int bufbytes, int reqbytes, const unsigned *val
     }
     argv[a] = NULL;
 
+    int slot = 0;
+    while (slot < MAX_KIDS && kids[slot])
+        slot++;
+    if (slot == MAX_KIDS) { /* a call that could not be recorded could not be ended: none is made */
+        fprintf(stderr, "dvfsmgr: %d firmware calls did not end; no more calls\n", MAX_KIDS);
+        return -1;
+    }
     int p[2];
     if (pipe(p) < 0)
         return -1;
@@ -201,15 +249,30 @@ static int fw_call(unsigned tag, int bufbytes, int reqbytes, const unsigned *val
     posix_spawn_file_actions_adddup2(&fa, p[1], 1);
     posix_spawn_file_actions_adddup2(&fa, p[1], 2);
     posix_spawn_file_actions_addclose(&fa, p[0]);
+    /* The child is held until it is in the record, so that no call runs unrecorded; its signals are at their
+     * defaults and none is blocked (the manager ignores some). It runs at the manager's priority: a call takes about
+     * 10 ms and no measurable CPU time (measured), and a lower one would let the load starve it. */
+    posix_spawnattr_t at;
+    posix_spawnattr_init(&at);
+    sigset_t all, none;
+    sigfillset(&all);
+    sigemptyset(&none);
+    posix_spawnattr_setsigdefault(&at, &all);
+    posix_spawnattr_setsigmask(&at, &none);
+    posix_spawnattr_setflags(&at, POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK);
+    posix_spawnattr_setxflags(&at, POSIX_SPAWN_HOLD);
     pid_t pid;
-    int rc = posix_spawn(&pid, VCMAILBOX, &fa, NULL, argv, NULL);
+    int rc = posix_spawn(&pid, VCMAILBOX, &fa, &at, argv, NULL);
     posix_spawn_file_actions_destroy(&fa);
+    posix_spawnattr_destroy(&at);
     close(p[1]);
     if (rc != 0) {
         close(p[0]);
         return -1;
     }
-    kids_set(0, pid);
+    kids[slot] = pid;
+    kids_save();
+    kill(pid, SIGCONT);
     char buf[512];
     int len = 0, timed_out = 0;
     struct timespec t0, t;
@@ -381,8 +444,32 @@ static void load_sample(dc_sample *o)
 
 /* ---- the tick: sample, decide, apply ---- */
 
+static long tick_max_ms, beat_gap_max_ms; /* the longest tick and the longest gap between beats, in /dev/dvfs_ext */
+static struct timespec beat_at;
+
+static long ms_between(const struct timespec *a, const struct timespec *b)
+{
+    return (long)(b->tv_sec - a->tv_sec) * 1000 + (b->tv_nsec - a->tv_nsec) / 1000000;
+}
+
+/* A rate set for a client (a request, or a closed hold): at most one each 100 ms, so that clients cannot drive the
+ * firmware calls without limit; one that comes sooner is left to the next tick. */
+static int client_set(long want)
+{
+    static struct timespec last;
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    if (last.tv_sec && ms_between(&last, &now) < 100)
+        return -1;
+    last = now;
+    return fw_set_rate(want);
+}
+
 static void tick(void)
 {
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    reap_abandoned();
     dc_sample in;
     memset(&in, 0, sizeof in);
     in.seq = S.last.seq + 1;
@@ -411,6 +498,16 @@ static void tick(void)
     if (verbose)
         fprintf(stderr, "dvfsmgr: sample %d %ld Hz %d mC throttled 0x%x level %d\n", in.seq, in.rate_hz, in.temp_mc,
                 (unsigned)in.throttled, level);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    long dur = ms_between(&t0, &t1);
+    if (dur > tick_max_ms)
+        tick_max_ms = dur;
+    if (beat_at.tv_sec) {
+        long gap = ms_between(&beat_at, &t1);
+        if (gap > beat_gap_max_ms)
+            beat_gap_max_ms = gap;
+    }
+    beat_at = t1;
     if (beat) {
         char b[12];
         snprintf(b, sizeof b, "%010d\n", in.seq);
@@ -436,8 +533,8 @@ static void ocb_free(struct dvfs_ocb *o)
     if (o->held) {
         dc_close(&S, o->id);
         long want = (long)S.mhz[S.level] * 1000000L;
-        if (S.last.rate_hz < 0 || labs(S.last.rate_hz - want) > 1000000L)
-            fw_set_rate(want), S.last.rate_hz = -1;
+        if ((S.last.rate_hz < 0 || labs(S.last.rate_hz - want) > 1000000L) && client_set(want) == 0)
+            S.last.rate_hz = -1;
     }
     free(o->text);
     free(o);
@@ -456,6 +553,9 @@ static int io_read(resmgr_context_t *ctp, io_read_t *msg, struct dvfs_ocb *o)
         if (!o->text)
             return ENOMEM;
         o->len = o->id ? dc_text(&S, o->text, 4096) : dc_text_ext(&S, o->text, 4096, getpid());
+        if (!o->id && o->len >= 0 && o->len < 4000)
+            o->len += snprintf(o->text + o->len, 4096 - (size_t)o->len, "tick_max_ms %ld\nbeat_gap_max_ms %ld\n",
+                               tick_max_ms, beat_gap_max_ms);
     }
     off_t off = o->hdr.offset;
     size_t avail = off >= 0 && off < (off_t)o->len ? (size_t)(o->len - off) : 0;
@@ -541,14 +641,34 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, struct dvfs_ocb *o
     /* Apply at once, so that a client sees its level in the next status. */
     long want = (long)S.mhz[S.level] * 1000000L;
     if (S.last.rate_hz < 0 || labs(S.last.rate_hz - want) > 1000000L)
-        if (fw_set_rate(want) == 0)
+        if (client_set(want) == 0)
             S.last.rate_hz = -1; /* unknown until the next sample reads it */
     return _RESMGR_PTR(ctp, &msg->o, sizeof msg->o);
 }
 
-/* -r: the restore, for dvfsmgr.sh. */
-static int restore(void)
+/* 1 while a manager other than this process runs: the one dvfsmgr.sh recorded, or one serving /dev/dvfs. */
+static int manager_runs(void)
 {
+    int pid = 0;
+    FILE *f = fopen(MGR_PID_FILE, "r");
+    struct stat fst;
+    if (f && fstat(fileno(f), &fst) == 0 && fst.st_uid == 0 && fscanf(f, "%d", &pid) == 1 && pid != getpid() &&
+        pid > 0 && runs(pid, "dvfsmgr-rpi5")) {
+        fclose(f);
+        return 1;
+    }
+    if (f)
+        fclose(f);
+    return access("/dev/dvfs", F_OK) == 0;
+}
+
+/* -r: the restore, for dvfsmgr.sh. */
+static int restore(int force)
+{
+    if (!force && manager_runs()) {
+        fprintf(stderr, "dvfsmgr: a manager runs: no restore (dvfsmgr.sh stop ends it and restores)\n");
+        return 4;
+    }
     int stuck = kill_calls();
     if (stuck) /* a set still in the driver could land after ours: set anyway, but not confirmed, so that the
                 * guardian sets again every 5 s until none is left */
@@ -581,17 +701,19 @@ static int on_stop(message_context_t *ctp, int code, unsigned flags, void *handl
 static void on_signal(int sig)
 {
     (void)sig;
+    int saved = errno; /* the interrupted call's EINTR is checked after this returns */
     stopping = 1;
     /* a signal that lands after the loop's check but before the receive blocks would wait for the next tick */
     if (stop_coid != -1)
         MsgSendPulse(stop_coid, -1, STOP_CODE, 0);
+    errno = saved;
 }
 
 int main(int argc, char **argv)
 {
     int mhz[DC_MAX_LEVELS] = {2400, 1500}, n = 2, off_c = 70, on_c = 65, prio = 64, c;
-    if (argc == 2 && !strcmp(argv[1], "-r"))
-        return restore();
+    if (argc >= 2 && !strcmp(argv[1], "-r"))
+        return restore(argc == 3 && !strcmp(argv[2], "-f"));
     while ((c = getopt(argc, argv, "l:t:p:v")) != -1) {
         switch (c) {
         case 'l':
@@ -619,13 +741,26 @@ int main(int argc, char **argv)
             verbose++;
             break;
         default:
-            fprintf(stderr, "usage: dvfsmgr-rpi5 [-l 2400,1500] [-t 70,65] [-p 64] [-v] | -r\n");
+            fprintf(stderr, "usage: dvfsmgr-rpi5 [-l 2400,1500] [-t 70,65] [-p 64] [-v] | -r [-f]\n");
             return 2;
         }
     }
     struct sched_param sp = {.sched_priority = prio};
-    if (pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp) != 0)
-        fprintf(stderr, "dvfsmgr: could not run at priority %d FIFO\n", prio);
+    int e = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
+    if (e != 0) { /* the priority is what keeps load from starving the cap: no manager without it */
+        fprintf(stderr, "dvfsmgr: could not run at priority %d FIFO: %s\n", prio, strerror(e));
+        return 2;
+    }
+    struct sigaction sa = {0};
+    sa.sa_handler = on_signal;
+    sigaction(SIGTERM, &sa, NULL);
+    sigaction(SIGINT, &sa, NULL);
+    struct sigaction old;
+    sigaction(SIGHUP, NULL, &old);
+    if (old.sa_handler != SIG_IGN) /* dvfsmgr.sh ignores hangups: so does the manager it starts */
+        sigaction(SIGHUP, &sa, NULL);
+    sigaction(SIGQUIT, &sa, NULL);
+    signal(SIGPIPE, SIG_IGN);
     dc_init(&S, mhz, n);
     S.off_mc = off_c * 1000;
     S.on_mc = on_c * 1000;
@@ -636,6 +771,8 @@ int main(int argc, char **argv)
         fprintf(stderr, "dvfsmgr: /dev/dvfs exists: another manager is running\n");
         return 1;
     }
+    if (kill_calls())
+        fprintf(stderr, "dvfsmgr: firmware calls of an earlier manager did not end; kept in %s\n", KIDS_FILE);
     /* the heartbeat, created anew (O_EXCL after the unlink: nothing planted is used) */
     shm_unlink(BEAT_SHM);
     int bfd = shm_open(BEAT_SHM, O_RDWR | O_CREAT | O_EXCL, 0600);
@@ -690,16 +827,6 @@ int main(int argc, char **argv)
         return 1;
     }
     stop_coid = coid;
-    struct sigaction sa = {0};
-    sa.sa_handler = on_signal;
-    sigaction(SIGTERM, &sa, NULL);
-    sigaction(SIGINT, &sa, NULL);
-    struct sigaction old;
-    sigaction(SIGHUP, NULL, &old);
-    if (old.sa_handler != SIG_IGN) /* dvfsmgr.sh ignores hangups: so does the manager it starts */
-        sigaction(SIGHUP, &sa, NULL);
-    sigaction(SIGQUIT, &sa, NULL);
-    signal(SIGPIPE, SIG_IGN);
 
     dispatch_context_t *ctp = dispatch_context_alloc(dpp);
     fprintf(stderr, "dvfsmgr: serving /dev/dvfs and /dev/dvfs_ext, %d levels\n", n);

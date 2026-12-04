@@ -27,6 +27,8 @@ pytestmark = [pytest.mark.pi, pytest.mark.slow]
 
 LEVELS = [2400, 2000, 1800, 1500]
 LOAD_S = 8
+LOG = "/data/var/log/dvfsmgr.log"
+MODULE_MARK = f"=== test_dvfs module {uuid.uuid4().hex[:8]}"   # the log from here on is this module's
 
 
 @pytest.fixture(scope="session")
@@ -39,11 +41,48 @@ def dvfs_build(tmp_path_factory):
     shutil.copytree(ROOT / "dvfs", work / "dvfs", ignore=shutil.ignore_patterns("build"))
     shutil.copytree(ROOT / "agent" / "demo", work / "agent" / "demo")
     env = dict(os.environ, QNX_SDP_DIR=str(sdp), WORK=str(work / "dvfs"))
+    env["FAKE_FW"] = fake_dir() + "/vcmailbox"
+    env["MSYS2_ARG_CONV_EXCL"] = "FAKE_FW="   # else Git Bash makes the target's /data/... a Windows path
     shell = SH if os.name == "nt" else (shutil.which("bash") or SH)
-    r = subprocess.run([shell, "-c", '. "$QNX_SDP_DIR/qnxsdp-env.sh" > /dev/null && make -C "$WORK"'],
+    r = subprocess.run([shell, "-c", '. "$QNX_SDP_DIR/qnxsdp-env.sh" > /dev/null && make -C "$WORK" && '
+                                     'make -C "$WORK" fake FAKE_FW="$FAKE_FW"'],
                        env=env, capture_output=True, text=True, timeout=600)
     assert r.returncode == 0, (r.stdout + r.stderr)[-3000:]
     return work / "dvfs"
+
+
+def fake_dir():
+    """Where the fake firmware's manager runs on the target: a fixed path, built into it (make fake)."""
+    return f"/data/home/{os.environ['ON_LOGIN_USER']}/dvfsfake"
+
+
+def copy_to(files, folder):
+    import on_env
+    dest = f"{os.environ['ON_LOGIN_USER']}@{on_env.ssh_host()}:{folder}/"
+    r = subprocess.run(["scp", "-q", "-o", "BatchMode=yes", "-P", os.environ["ON_SSH_PORT"], *files, dest],
+                       capture_output=True, text=True, timeout=120)
+    if r.returncode:   # no key on the target: the password, as pi_ssh.sh falls back to it
+        r = subprocess.run(["scp", "-q", "-o", "PubkeyAuthentication=no", "-P", os.environ["ON_SSH_PORT"], *files, dest],
+                           env=dict(os.environ, SSH_ASKPASS=str(TOOLS / "pi_askpass.sh"),
+                                    SSH_ASKPASS_REQUIRE="force", DISPLAY="x"),
+                           capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+
+
+def log_since(mark):
+    """The manager's log from the line `mark` on."""
+    return ssh(f"rs sed -n '/{mark}/,$p' {LOG}")[1]
+
+
+def mark_log(mark):
+    ssh(f"rs sh -c 'echo \"{mark}\" >> {LOG}'")
+
+
+def start_again(work, opts=""):
+    """Starts the manager as the module has it, once the guardian before it has gone (start refuses until then)."""
+    rc, out = ssh(f"i=0; while [ $i -lt 20 ]; do rs sh {work}/dvfsmgr.sh start -l {','.join(map(str, LEVELS))} "
+                  f"{opts} && break; i=$((i + 1)); sleep 2; done")
+    assert "started" in out, out
 
 
 def ssh(cmd, timeout=120):
@@ -79,7 +118,6 @@ def wait_for(pred, secs, step=0.5):
 def dvfs(target, dvfs_build):
     """The four programs in a folder of their own on the target, the manager running with four levels; afterwards the
     manager stopped, the clock checked at 1500 MHz and the folder removed."""
-    import on_env
     rc, out = ssh("pidin -f an | grep -c -e '[d]vfsmgr-rpi5' -e '[p]ower_panel'")
     if out.strip() not in ("", "0"):
         pytest.skip("a DVFS manager or power panel is already running on the target")
@@ -89,15 +127,8 @@ def dvfs(target, dvfs_build):
     files = [str(dvfs_build / "build" / "aarch64le" / n) for n in ("dvfsmgr-rpi5", "dvfs_hold", "dvfs_core_test",
                                                                     "power_panel")]
     files.append(str(dvfs_build / "qnx" / "dvfsmgr.sh"))
-    dest = f"{os.environ['ON_LOGIN_USER']}@{on_env.ssh_host()}:{work}/"
-    r = subprocess.run(["scp", "-q", "-o", "BatchMode=yes", "-P", os.environ["ON_SSH_PORT"], *files, dest],
-                       capture_output=True, text=True, timeout=120)
-    if r.returncode:   # no key on the target: the password, as pi_ssh.sh falls back to it
-        r = subprocess.run(["scp", "-q", "-o", "PubkeyAuthentication=no", "-P", os.environ["ON_SSH_PORT"], *files, dest],
-                           env=dict(os.environ, SSH_ASKPASS=str(TOOLS / "pi_askpass.sh"),
-                                    SSH_ASKPASS_REQUIRE="force", DISPLAY="x"),
-                           capture_output=True, text=True, timeout=120)
-    assert r.returncode == 0, r.stderr
+    copy_to(files, work)
+    mark_log(MODULE_MARK)
     rc, out = ssh(f"chmod 755 {work}/* && rs sh {work}/dvfsmgr.sh start -l {','.join(map(str, LEVELS))}")
     assert rc == 0 and "started" in out, out
     try:
@@ -124,6 +155,46 @@ def test_priorities(dvfs):
     rc2, guard = ssh("rs pidin -p $(cat /dev/shmem/dvfsmgr-guard.pid) -f p")
     assert rc == 0 and mgr.split()[1:] == ["64f"], mgr
     assert rc2 == 0 and guard.split()[1:] == ["65f"], guard
+
+
+def test_refused_while_a_manager_runs(dvfs):
+    """DM: with the manager running, the restore (-r, and dvfsmgr.sh restore) and a second start are refused, and
+    the clock and the manager are left as they were (G-07, G-09)."""
+    rc, out = ssh(f"rs {dvfs}/dvfsmgr-rpi5 -r; echo rc=$?; rs sh {dvfs}/dvfsmgr.sh restore; echo rc=$?; "
+                  f"rs sh {dvfs}/dvfsmgr.sh start; echo rc=$?")
+    assert "a manager runs: no restore" in out and "rc=4" in out, out
+    assert "use stop" in out and "already running" in out and out.count("rc=1") == 2, out
+    assert ext(dvfs).get("manager_pid") == ssh("cat /dev/shmem/dvfsmgr-rpi5.pid")[1].strip(), "the manager changed"
+
+
+def test_cap_runs_under_load_at_63(dvfs):
+    """DP: load at priority 63 FIFO (the highest an unprivileged thread can have) on every CPU, for 3 to 5 s, does
+    not stop the samples: they go on once a second. The load ends itself (a counted loop; ssh is starved meanwhile).
+    The largest gap between heartbeats so far is published and well under the watchdog's 25 s (M-06, K-08)."""
+    s0, t0 = int(ext(dvfs)["sample"]), time.monotonic()
+    load = r'for c in 1 2 3 4; do on -p 63f sh -c "i=0; while [ \$i -lt 600000 ]; do i=\$((i + 1)); done" & done; wait'
+    ssh(f"(nohup sh -c '{load}' > /dev/null 2>&1 < /dev/null &) > /dev/null 2>&1 < /dev/null")
+    time.sleep(8)
+    e = ext(dvfs)
+    s1, t1 = int(e["sample"]), time.monotonic()
+    assert s1 - s0 >= (t1 - t0) - 2.5, f"{s1 - s0} samples in {t1 - t0:.1f} s under load at 63"
+    assert 0 < int(e["beat_gap_max_ms"]) < 10000 and 0 < int(e["tick_max_ms"]) < 10000, e
+    print(f"tick_max_ms {e['tick_max_ms']} beat_gap_max_ms {e['beat_gap_max_ms']}")
+
+
+def test_stop_by_term(dvfs):
+    """DM: stop's SIGTERM ends the manager by itself (no KILL after 10 s), which sets and reads back 1500 MHz; the
+    manager is then started again (K-07)."""
+    mark = f"=== test_stop_by_term {uuid.uuid4().hex[:8]}"
+    mark_log(mark)
+    rc, out = ssh(f"rs sh {dvfs}/dvfsmgr.sh stop")
+    try:
+        assert rc == 0 and "stopped;" in out and "still running after 10 s" not in out, out
+        log = log_since(mark)
+        assert "dvfsmgr: ended, rate 1500 MHz" in log and "manager ended with 0" in log, log
+        assert firmware_hz() == 1500000000
+    finally:
+        start_again(dvfs)
 
 
 def test_status_texts_agree(dvfs):
@@ -250,33 +321,92 @@ def test_thermal_cap(dvfs):
         assert rc == 0 and "started" in out, out
 
 
+def hz():
+    """The firmware's rate, or None when the read fails (inside wait_for)."""
+    try:
+        return firmware_hz()
+    except AssertionError:
+        return None
+
+
 def test_watchdog_after_a_stop(dvfs):
     """DM: the manager stopped (SIGSTOP: alive, but no tick and no end of its own) while the top level is held: its
-    heartbeat stops, and the guardian kills it 25 to 29 s later and sets 1500 MHz: still 2400 MHz at 20 s, 1500 MHz by
-    40 s. The Pi idles at 2400 MHz for about 30 s here. The manager is then started again as the module had it (K-02)."""
+    heartbeat stops, and the guardian kills it 23 to 31 s after the stop (over 25 s of quiet, seen in 2 s passes, after
+    a last beat up to 1 s before the stop) and sets 1500 MHz: still 2400 MHz with no kill at 18 s, 1500 MHz by 40 s.
+    The Pi idles at 2400 MHz for about 30 s here. The manager is then started again as the module had it (K-02)."""
     marker = f"=== test_watchdog {uuid.uuid4().hex[:8]}"
+    assert "silent" not in log_since(MODULE_MARK), "the watchdog killed a healthy manager earlier in the module (M-10)"
+
+    def log():
+        rc, out = ssh(f"rs sed -n '/{marker}/,$p' {LOG}")
+        assert rc == 0 and marker in out, out
+        return out
     try:
         ssh(f"(nohup sh -c 'sleep 60 | {dvfs}/dvfs_hold -level 0' > /dev/null 2>&1 < /dev/null &) "
             f"> /dev/null 2>&1 < /dev/null")
-        assert wait_for(lambda: firmware_hz() == 2400000000, 5), "the level was not held before the stop"
-        rc, out = ssh(f"rs sh -c 'echo \"{marker}\" >> /data/var/log/dvfsmgr.log'; "
+        assert wait_for(lambda: hz() == 2400000000, 5), "the level was not held before the stop"
+        e = ext(dvfs)
+        assert e["mode"] == "semi" and e["level"] == "0", e
+        rc, out = ssh(f"rs sh -c 'echo \"{marker} at $(date +%s)\" >> {LOG}' && "
                       f"rs kill -STOP $(cat /dev/shmem/dvfsmgr-rpi5.pid) && echo stopped")
         t0 = time.monotonic()
-        assert "stopped" in out, out
-        time.sleep(max(0.0, 20 - (time.monotonic() - t0)))
-        # (not /dev/dvfs: a stopped manager cannot answer for its own path)
-        log = lambda: ssh(f"rs sed -n '/{marker}/,$p' /data/var/log/dvfsmgr.log")[1]
-        assert firmware_hz() == 2400000000 and "silent" not in log(), "the watchdog fired before 20 s"
-        assert wait_for(lambda: firmware_hz() == 1500000000 and "restored 1500 MHz" in log(),
+        assert rc == 0 and "stopped" in out, out
+        time.sleep(max(0.0, 18 - (time.monotonic() - t0)))
+        # one call, the log first (not /dev/dvfs: a stopped manager cannot answer for its own path)
+        rc, out = ssh(f"rs sed -n '/{marker}/,$p' {LOG}; echo ===; vcmailbox 0x00030002 8 8 3 0")
+        assert "silent" not in out.split("===")[0] and "0x8f0d1800" in out, f"the watchdog fired before 18 s: {out}"
+        assert wait_for(lambda: hz() == 1500000000 and "restored 1500 MHz" in log(),
                         40 - (time.monotonic() - t0), step=1), "the guardian did not restore 1500 MHz by 40 s"
-        assert "manager silent for 25 s" in log(), log()
+        text = log()
+        stopped_at = int(re.search(re.escape(marker) + r" at (\d+)", text).group(1))
+        killed_at = int(re.search(r"manager silent for over 25 s \(sample \d+\) at (\d+)", text).group(1))
+        assert 23 <= killed_at - stopped_at <= 31, f"the watchdog fired {killed_at - stopped_at} s after the stop"
     finally:
         # a watchdog that did not fire leaves the manager stopped at 2400 MHz: wake it and stop it
         ssh("rs kill -CONT $(cat /dev/shmem/dvfsmgr-rpi5.pid) 2>/dev/null; slay -f dvfs_hold >/dev/null 2>&1; "
-            f"test -e /dev/dvfs && rs sh {dvfs}/dvfsmgr.sh stop")
-        rc, out = ssh(f"i=0; while [ $i -lt 15 ]; do rs sh {dvfs}/dvfsmgr.sh start -l {','.join(map(str, LEVELS))} "
-                      f"&& break; i=$((i + 1)); sleep 2; done")
+            f"rs sh {dvfs}/dvfsmgr.sh stop")
+        start_again(dvfs)
+
+
+def test_fake_firmware(dvfs, dvfs_build):
+    """DF: the manager built with a stand-in for vcmailbox (make fake; it never touches the firmware) in its own
+    folder, the real manager stopped meanwhile:
+    - a recorded call left by an earlier manager (a hanging stand-in) is killed by the restore, which then confirms;
+    - calls that hang: three in a row stall the firmware, and with the rate not 1500 MHz the manager ends itself (3);
+      the guardian's restore is not confirmed while the calls hang, and is once they answer again (E-13, G-12, K-09).
+    The module's manager is then started again."""
+    f = fake_dir()
+    mark = f"=== test_fake_firmware {uuid.uuid4().hex[:8]}"
+    rc, out = ssh(f"rs sh {dvfs}/dvfsmgr.sh stop && rm -rf {f} && mkdir {f} && echo ok > {f}/mode && "
+                  f"echo 2400000000 > {f}/rate")
+    assert rc == 0 and "stopped;" in out, out
+    try:
+        build = dvfs_build / "build" / "aarch64le" / "fake"
+        copy_to([str(build / "dvfsmgr-rpi5"), str(build / "vcmailbox"), str(dvfs_build / "qnx" / "dvfsmgr.sh")], f)
+        mark_log(mark)
+        # an orphaned call in the record, as an earlier manager would leave it
+        rc, out = ssh(f"chmod 755 {f}/* && echo hang > {f}/mode && "
+                      f"rs sh -c '{f}/vcmailbox 0x00030002 8 8 3 0 & echo $! > /dev/shmem/dvfsmgr-rpi5.calls'; "
+                      f"sleep 1; echo ok > {f}/mode; rs {f}/dvfsmgr-rpi5 -r 2>&1; echo rc=$?; "
+                      f"pidin -f an | grep -c '[d]vfsfake/vcmailbox'; cat {f}/rate")
+        assert "rc=0" in out and "restore confirmed 1500 MHz" in out, out
+        assert out.split()[-2:] == ["0", "1500000000"], f"the orphan was not ended or the rate not set: {out}"
+        # the stall
+        rc, out = ssh(f"echo 2400000000 > {f}/rate && rs sh {f}/dvfsmgr.sh start && echo hang > {f}/mode")
         assert "started" in out, out
+        assert wait_for(lambda: "manager ended with 3" in log_since(mark), 30, step=2), log_since(mark)
+        assert wait_for(lambda: "restore NOT confirmed" in log_since(mark), 15, step=1), log_since(mark)
+        ssh(f"echo ok > {f}/mode")
+        assert wait_for(lambda: log_since(mark).count("restored 1500 MHz") >= 1 and
+                        ssh("rs sh -c 'test -e /dev/shmem/dvfsmgr-guard.pid'")[0] != 0, 30, step=2), log_since(mark)
+        assert ssh(f"cat {f}/rate")[1].strip() == "1500000000"
+        assert ssh("pidin -f an | grep -c '[d]vfsfake/vcmailbox'")[1].strip() == "0", "a stand-in call was left"
+    finally:
+        ssh(f"echo ok > {f}/mode; test -e /dev/dvfs && rs sh {f}/dvfsmgr.sh stop; "
+            f"i=0; while rs sh -c 'test -e /dev/shmem/dvfsmgr-guard.pid' && [ $i -lt 30 ]; do sleep 2; i=$((i+1)); done; "
+            f"rm -rf {f}")
+        assert firmware_hz() == 1500000000
+        start_again(dvfs)
 
 
 def test_restore_after_a_kill(dvfs):

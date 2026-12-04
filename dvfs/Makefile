@@ -3,6 +3,9 @@
 #
 #   make            everything for the Pi 5
 #   make host-test  the core's tests with the host's C compiler (cc), no SDP needed
+#   make fake FAKE_FW=/path/on/the/target/vcmailbox
+#                   for the tests: a manager that calls tests/fakefw.c (built as build/ARCH/fake/vcmailbox, to be
+#                   put at FAKE_FW) instead of the firmware's tool
 
 QCC ?= qcc
 ARCH ?= aarch64le
@@ -27,6 +30,19 @@ build/%/power_panel: qnx/power_panel.c ../agent/demo/panel_draw.h ../agent/demo/
 	mkdir -p $(dir $@)
 	$(QCC) -Vgcc_nto$* $(CFLAGS) -I../agent/demo -o $@ qnx/power_panel.c -lscreen
 
+fake: build/$(ARCH)/fake/dvfsmgr-rpi5 build/$(ARCH)/fake/vcmailbox
+
+build/%/fake/dvfsmgr-rpi5: qnx/dvfsmgr.c $(CORE) FORCE
+	$(if $(FAKE_FW),,$(error make fake wants FAKE_FW))
+	mkdir -p $(dir $@)
+	$(QCC) -Vgcc_nto$* $(CFLAGS) -DVCMAILBOX='"$(FAKE_FW)"' -o $@ qnx/dvfsmgr.c core/dvfs_core.c
+
+build/%/fake/vcmailbox: tests/fakefw.c
+	mkdir -p $(dir $@)
+	$(QCC) -Vgcc_nto$* $(CFLAGS) -o $@ tests/fakefw.c
+
+FORCE:
+
 host-test:
 	mkdir -p build/host
 	cc -std=c11 -Wall -Wextra -O2 -Icore -o build/host/dvfs_core_test tests/core_test.c core/dvfs_core.c
@@ -35,4 +51,4 @@ host-test:
 clean:
 	rm -rf build
 
-.PHONY: all clean host-test
+.PHONY: all clean host-test fake FORCE
