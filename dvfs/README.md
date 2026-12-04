@@ -5,13 +5,16 @@ Sets the Raspberry Pi 5's ARM clock under QNX 8.0 among a table of levels, and s
 | Part | Where it runs | What it does |
 |---|---|---|
 | `dvfsmgr-rpi5` | the Pi (root) | Serves QNX's DVFS requests (`<hw/dvfs_api.h>`) on `/dev/dvfs` and a key-value status on `/dev/dvfs_ext`. Samples clock, measured clock, core voltage, temperature, throttle word, fan and per-CPU load once a second; chooses a level; sets the clock through the firmware's mailbox tool (`/system/bin/vcmailbox`). |
-| `dvfsmgr.sh` | the Pi (root) | `start`, `stop`, `restore`, `status`. After any end of the manager it sets 1500 MHz. |
+| `dvfsmgr.sh` | the Pi (root) | `start`, `stop`, `restore`, `status`. After any end of the manager it sets 1500 MHz and reads it back; `stop` kills a manager that does not end in 10 s. |
 | `dvfs_hold` | the Pi | A client: `-read [ext]`, `-status`, `-level N`, `-min N`, and `-serve` (line commands for the host panel). |
 | `power_panel` | the Pi (Screen) | The power panel, full screen, for the monitor or a VNC viewer: clock (set and measured), core voltage, temperature, fan, mode, throttle word, CPU load and a two-minute graph; a button for Auto and one for each level. A level set here is held by the panel and ends when it closes (the X in the title bar). |
 
 ## Behaviour
 
-- **Levels.** `-l 2400,1500` (MHz, highest first; level 0 is the highest; up to five). Default: 2400 and 1500.
+- **Levels.** `-l 2400,1500` (MHz, highest first; level 0 is the highest; up to five; at most 2400, and the lowest at
+  most 1500, the rate every fallback and every end uses). Default: 2400 and 1500.
+- **Priority.** The manager runs FIFO at `-p` (default 20), above applications, so that load cannot starve the
+  temperature cap.
 - **Auto** (the default mode): the busiest CPU above 80 % goes to the highest level allowed; below 30 % for 2 s
   goes one level down. With no load input, Auto holds the lowest level.
 - **A fixed level** is QNX's semi-automatic mode: `DVFS_DEVCTL_SET_MODE` with `DVFS_MODE_SEMI`, then
@@ -21,7 +24,8 @@ Sets the Raspberry Pi 5's ARM clock under QNX 8.0 among a table of levels, and s
   Auto; a client's minimum ends the same way.
 - **Temperature cap.** Every level above the lowest is off from 70 °C and on again below 65 °C (`-t 70,65`; the
   off value is at most 75). An unknown temperature, a throttle bit set now, or three failed firmware calls in a row
-  leave only the lowest level.
+  leave only the lowest level. With the firmware not answering and the rate not known to be 1500 MHz, the manager
+  ends itself, so that `dvfsmgr.sh` restores the rate.
 - **Manual mode** is refused with `ENOTSUP`. Notification pulses are not sent; both status texts carry what they
   would.
 

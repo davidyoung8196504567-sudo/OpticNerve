@@ -5,7 +5,7 @@
  *   dvfs_hold -level N      fix level N (semi-automatic mode) until stdin closes or a signal
  *   dvfs_hold -min N        hold minimum level N in automatic mode until stdin closes or a signal
  *   dvfs_hold -serve        line commands on stdin, answers on stdout (the host panel's channel):
- *                             status | auto | level N | max | lowest | min N | unmin
+ *                             status | auto | level N | max | lowest | min N | unmin | mode N
  *                           status answers the /dev/dvfs_ext text and a line "."; the others "ok" or "err NAME".
  * Whatever it holds ends when it exits, since the manager ties a hold to the open file. */
 #include <devctl.h>
@@ -134,6 +134,8 @@ int main(int argc, char **argv)
                 answer(e ? e : send(fd, DVFS_DEVCTL_RUN_MIN, 0));
             } else if (sscanf(line, "min %d", &n) == 1) {
                 answer(send(fd, DVFS_DEVCTL_SET_MIN, n));
+            } else if (sscanf(line, "mode %d", &n) == 1) {
+                answer(send(fd, DVFS_DEVCTL_SET_MODE, n));
             } else if (!strncmp(line, "unmin", 5)) {
                 answer(send(fd, DVFS_DEVCTL_UNSET_MIN, 0));
             } else {

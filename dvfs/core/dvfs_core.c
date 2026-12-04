@@ -20,7 +20,7 @@ void dc_init(dc_state *s, const int *mhz, int n)
     s->down_pct = 30;
     s->down_ticks = 2;
     s->mode = DC_AUTO;
-    s->level = n - 1;
+    s->level = s->auto_level = n - 1;
     s->low_reasons = DC_LOW_TEMP_UNKNOWN; /* nothing measured yet */
     s->last.temp_mc = s->last.throttled = s->last.fan = s->last.volt_uv = -1;
     s->last.rate_hz = s->last.measured_hz = -1;
@@ -35,18 +35,18 @@ int dc_parse_levels(const char *text, int *mhz)
     while (*p) {
         char *end;
         long v = strtol(p, &end, 10);
-        if (end == p || v < 100 || v > 10000 || n == DC_MAX_LEVELS)
+        if (end == p || v < 100 || v > DC_MAX_MHZ || n == DC_MAX_LEVELS)
             return -1;
         if (n > 0 && v >= mhz[n - 1])
             return -1; /* highest first, no repeats */
         mhz[n++] = (int)v;
         p = end;
-        if (*p == ',')
+        if (*p == ',' && p[1])
             p++;
         else if (*p)
             return -1;
     }
-    return n > 0 ? n : -1;
+    return n > 0 && mhz[n - 1] <= DC_SAFE_MHZ ? n : -1;
 }
 
 int dc_highest_allowed(const dc_state *s)
@@ -81,7 +81,7 @@ int dc_choose(dc_state *s)
     if (s->mode == DC_SEMI) {
         lvl = s->semi_level;
     } else {
-        lvl = s->level;
+        lvl = s->auto_level;
         int f = floor_level(s);
         if (lvl > f)
             lvl = f;
@@ -95,15 +95,13 @@ int dc_tick(dc_state *s, const dc_sample *in)
 {
     s->last = *in;
 
-    s->low_reasons &= ~(DC_LOW_TEMP_UNKNOWN | DC_LOW_THROTTLED | DC_LOW_FIRMWARE);
+    s->low_reasons &= ~(DC_LOW_TEMP_UNKNOWN | DC_LOW_THROTTLED);
     if (in->temp_mc < 0)
         s->low_reasons |= DC_LOW_TEMP_UNKNOWN;
     /* Raspberry Pi's throttle word: bits 0-3 are the conditions now (under-voltage, ARM capped, throttled, soft
      * temperature limit) */
     if (in->throttled < 0 || (in->throttled & 0xf))
         s->low_reasons |= DC_LOW_THROTTLED;
-    if (s->fw == DC_FW_STALLED)
-        s->low_reasons |= DC_LOW_FIRMWARE;
 
     if (in->temp_mc >= s->off_mc)
         s->thermal_off = 1;
@@ -115,26 +113,25 @@ int dc_tick(dc_state *s, const dc_sample *in)
     for (int i = 0; i < in->ncpu && i < DC_MAX_CPUS; i++)
         if (in->load[i] > busiest)
             busiest = in->load[i];
-    if (s->mode == DC_AUTO) {
-        if (busiest < 0) {
-            s->level = s->nlevels - 1;
-            s->below = 0;
-        } else if (busiest > s->up_pct) {
-            s->level = 0;
-            s->below = 0;
-        } else if (busiest < s->down_pct) {
-            if (++s->below >= s->down_ticks && s->level < s->nlevels - 1) {
-                s->level++;
-                s->below = 0;
-            }
-        } else {
+    /* auto_level moves in every mode, so that Auto resumes from the load's own level and not a held one */
+    if (busiest < 0) {
+        s->auto_level = s->nlevels - 1;
+        s->below = 0;
+    } else if (busiest > s->up_pct) {
+        s->auto_level = 0;
+        s->below = 0;
+    } else if (busiest < s->down_pct) {
+        if (++s->below >= s->down_ticks && s->auto_level < s->nlevels - 1) {
+            s->auto_level++;
             s->below = 0;
         }
-        /* Never sit above what is allowed, so the step down starts from the level in force. */
-        int hi = dc_highest_allowed(s);
-        if (s->level < hi)
-            s->level = hi;
+    } else {
+        s->below = 0;
     }
+    /* Never sit above what is allowed, so that a step down starts from the level in force. */
+    int hi = dc_highest_allowed(s);
+    if (s->auto_level < hi)
+        s->auto_level = hi;
     s->level = dc_choose(s);
     return s->level;
 }
@@ -196,7 +193,7 @@ int dc_set_mode(dc_state *s, int id, int mode)
         if (s->mode == DC_AUTO) {
             s->controller = id;
             s->mode = DC_SEMI;
-            s->semi_level = s->level;
+            s->semi_level = s->level; /* the level in force stays until the controller sets one */
         }
     } else {
         s->controller = 0;

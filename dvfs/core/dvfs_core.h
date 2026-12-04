@@ -7,6 +7,8 @@
 #define DC_MAX_LEVELS 5
 #define DC_MAX_CLIENTS 16
 #define DC_MAX_CPUS 32
+#define DC_SAFE_MHZ 1500 /* the firmware's minimum: the lowest level is at most this, and every end sets it */
+#define DC_MAX_MHZ 2400  /* the firmware's maximum on this board */
 
 enum dc_mode { DC_AUTO = 0, DC_SEMI = 1, DC_MAN = 2 };
 enum dc_fw { DC_FW_OK, DC_FW_STALLED };
@@ -14,7 +16,6 @@ enum dc_fw { DC_FW_OK, DC_FW_STALLED };
 /* Reasons that leave only the lowest level allowed (bits). */
 #define DC_LOW_TEMP_UNKNOWN 0x1
 #define DC_LOW_THROTTLED 0x2
-#define DC_LOW_FIRMWARE 0x4
 
 typedef struct {
     int seq;          /* sample number, from 1 */
@@ -44,7 +45,8 @@ typedef struct {
     enum dc_mode mode;
     int controller;         /* client id holding semi-automatic mode, 0 for none */
     int semi_level;         /* the level that client asked for */
-    int level;              /* the level chosen now */
+    int auto_level;         /* automatic mode's own level, moved only by the load in dc_tick */
+    int level;              /* the level applied now: auto_level or the fixed level, with minimums and caps */
     int thermal_off;        /* 1 while the levels above the lowest are off for temperature */
     int low_reasons;        /* DC_LOW_* */
     enum dc_fw fw;
@@ -55,7 +57,8 @@ typedef struct {
 } dc_state;
 
 void dc_init(dc_state *s, const int *mhz, int n);
-/* Parses "2400,2000,1500" into mhz[] (highest first); returns the count, or -1. */
+/* Parses "2400,2000,1500" into mhz[] (highest first, at most DC_MAX_MHZ, the lowest at most DC_SAFE_MHZ); returns
+ * the count, or -1. */
 int dc_parse_levels(const char *text, int *mhz);
 
 /* A new sample; returns the level to apply. */

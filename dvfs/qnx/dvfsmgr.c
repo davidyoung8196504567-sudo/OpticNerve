@@ -1,11 +1,13 @@
 /* dvfsmgr-rpi5: sets the Raspberry Pi 5's ARM clock among a table of levels, and serves QNX's DVFS requests
  * (<hw/dvfs_api.h>) on /dev/dvfs, with a key-value status on /dev/dvfs_ext.
  *
- *   dvfsmgr-rpi5 [-l 2400,1500] [-t off_c,on_c] [-v]
+ *   dvfsmgr-rpi5 [-l 2400,1500] [-t off_c,on_c] [-p prio] [-v]
  *
  * Runs as root (it reads the CPU idle times of process 1 and attaches under /dev). The firmware is reached through
- * /system/bin/vcmailbox, one child per transaction with a 1 s limit. At its end, by SIGTERM or SIGINT, it sets the
- * lowest level's rate; dvfsmgr.sh does the same after any end. */
+ * /system/bin/vcmailbox, one child per transaction with a 1 s limit. It runs FIFO at -p (default 20), above
+ * applications, so that heavy load cannot starve the temperature cap. At its end, by SIGTERM, SIGINT, SIGHUP or SIGQUIT,
+ * it sets 1500 MHz; so does dvfsmgr.sh after any end. With the firmware stalled (three failed calls in a row) and the
+ * rate not known to be 1500 MHz, it ends itself, so that dvfsmgr.sh's restore runs. */
 #include <devctl.h>
 #include <sys/types.h>
 
@@ -17,6 +19,8 @@ struct dvfs_ocb;
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <pthread.h>
+#include <sched.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -55,6 +59,7 @@ _Static_assert((unsigned)DVFS_DEVCTL_SET_MIN == 0x800C0600u && (unsigned)DVFS_DE
 struct dvfs_ocb {
     iofunc_ocb_t hdr;
     int id;     /* client id in the core, 0 for /dev/dvfs_ext */
+    int held;   /* 1 once a request took a client slot in the core (not at open: a reader takes none) */
     char *text; /* the status text this open file is reading */
     int len;
 };
@@ -129,8 +134,21 @@ static int fw_call(unsigned tag, int bufbytes, int reqbytes, const unsigned *val
     close(p[0]);
     if (timed_out)
         kill(pid, SIGKILL);
-    int st = 0;
-    waitpid(pid, &st, 0);
+    /* Reaped within 2 s or abandoned: a child stuck in a driver that does not let it go must not stop the manager. */
+    int st = 0, reaped = 0;
+    for (int i = 0; i < 200 && !reaped; i++) {
+        if (waitpid(pid, &st, WNOHANG) == pid) {
+            reaped = 1;
+        } else {
+            if (i == 100)
+                kill(pid, SIGKILL);
+            usleep(10000);
+        }
+    }
+    if (!reaped) {
+        fprintf(stderr, "dvfsmgr: vcmailbox %d did not end; abandoned\n", pid);
+        return -1;
+    }
     buf[len] = 0;
     if (verbose > 1)
         fprintf(stderr, "vcmailbox 0x%08x -> %s", tag, buf);
@@ -276,6 +294,11 @@ static void tick(void)
     }
     load_sample(&in);
 
+    if (S.fw == DC_FW_STALLED && in.rate_hz != (long)DC_SAFE_MHZ * 1000000L) {
+        fprintf(stderr, "dvfsmgr: firmware not answering, rate not known to be %d MHz: ending for the restore\n",
+                DC_SAFE_MHZ);
+        exit(3);
+    }
     int level = dc_tick(&S, &in);
     long want = (long)S.mhz[level] * 1000000L;
     if (in.rate_hz < 0 || labs(in.rate_hz - want) > 1000000L)
@@ -292,20 +315,15 @@ static struct dvfs_ocb *ocb_calloc(resmgr_context_t *ctp, iofunc_attr_t *attr)
     struct dvfs_ocb *o = calloc(1, sizeof *o);
     if (!o)
         return NULL;
-    if (attr == &attr_dvfs) {
+    (void)ctp;
+    if (attr == &attr_dvfs)
         o->id = next_id++;
-        if (dc_open(&S, o->id, ctp->info.pid) != 0) {
-            free(o);
-            errno = ENFILE;
-            return NULL;
-        }
-    }
     return o;
 }
 
 static void ocb_free(struct dvfs_ocb *o)
 {
-    if (o->id) {
+    if (o->held) {
         dc_close(&S, o->id);
         long want = (long)S.mhz[S.level] * 1000000L;
         if (S.last.rate_hz < 0 || labs(S.last.rate_hz - want) > 1000000L)
@@ -359,9 +377,15 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, struct dvfs_ocb *o
 
     dvfs_data_t d;
     if (is_set) {
-        if (ctp->size < (int)(sizeof msg->i + sizeof d))
+        if (ctp->size < (int)(sizeof msg->i + sizeof d) || msg->i.nbytes < sizeof d)
             return EBADMSG;
         memcpy(&d, _DEVCTL_DATA(msg->i), sizeof d);
+        if (!o->held) {
+            int e = dc_open(&S, o->id, ctp->info.pid);
+            if (e)
+                return e;
+            o->held = 1;
+        }
     }
     memset(&msg->o, 0, sizeof msg->o);
     void *data = _DEVCTL_DATA(msg->o);
@@ -428,13 +452,14 @@ static void on_signal(int sig)
 
 int main(int argc, char **argv)
 {
-    int mhz[DC_MAX_LEVELS] = {2400, 1500}, n = 2, off_c = 70, on_c = 65, c;
-    while ((c = getopt(argc, argv, "l:t:v")) != -1) {
+    int mhz[DC_MAX_LEVELS] = {2400, 1500}, n = 2, off_c = 70, on_c = 65, prio = 20, c;
+    while ((c = getopt(argc, argv, "l:t:p:v")) != -1) {
         switch (c) {
         case 'l':
             n = dc_parse_levels(optarg, mhz);
             if (n < 0) {
-                fprintf(stderr, "dvfsmgr: -l wants MHz, highest first, e.g. 2400,1500\n");
+                fprintf(stderr, "dvfsmgr: -l wants MHz, highest first, at most %d, the lowest at most %d\n",
+                        DC_MAX_MHZ, DC_SAFE_MHZ);
                 return 2;
             }
             break;
@@ -444,14 +469,24 @@ int main(int argc, char **argv)
                 return 2;
             }
             break;
+        case 'p':
+            prio = atoi(optarg);
+            if (prio < 11 || prio > 60) {
+                fprintf(stderr, "dvfsmgr: -p wants a priority from 11 to 60\n");
+                return 2;
+            }
+            break;
         case 'v':
             verbose++;
             break;
         default:
-            fprintf(stderr, "usage: dvfsmgr-rpi5 [-l 2400,1500] [-t 70,65] [-v]\n");
+            fprintf(stderr, "usage: dvfsmgr-rpi5 [-l 2400,1500] [-t 70,65] [-p 20] [-v]\n");
             return 2;
         }
     }
+    struct sched_param sp = {.sched_priority = prio};
+    if (pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp) != 0)
+        fprintf(stderr, "dvfsmgr: could not run at priority %d FIFO\n", prio);
     dc_init(&S, mhz, n);
     S.off_mc = off_c * 1000;
     S.on_mc = on_c * 1000;
@@ -474,8 +509,14 @@ int main(int argc, char **argv)
     iofunc_attr_init(&attr_ext, S_IFCHR | 0444, NULL, NULL);
     attr_dvfs.gid = 523; /* the mbox group: who can already reach the firmware */
     attr_dvfs.mount = attr_ext.mount = &mount;
-    if (resmgr_attach(dpp, NULL, "/dev/dvfs", _FTYPE_ANY, 0, &cf, &iof, &attr_dvfs) == -1 ||
-        resmgr_attach(dpp, NULL, "/dev/dvfs_ext", _FTYPE_ANY, 0, &cf, &iof, &attr_ext) == -1) {
+    /* a receive buffer that holds a GETSTATUS reply */
+    resmgr_attr_t ra;
+    memset(&ra, 0, sizeof ra);
+    ra.nparts_max = 1;
+    ra.msg_max_size = 2048;
+    _Static_assert(sizeof(struct _io_devctl_reply) + sizeof(dvfs_status_t) <= 2048, "reply size");
+    if (resmgr_attach(dpp, &ra, "/dev/dvfs", _FTYPE_ANY, 0, &cf, &iof, &attr_dvfs) == -1 ||
+        resmgr_attach(dpp, &ra, "/dev/dvfs_ext", _FTYPE_ANY, 0, &cf, &iof, &attr_ext) == -1) {
         perror("dvfsmgr: resmgr_attach");
         return 1;
     }
@@ -485,7 +526,7 @@ int main(int argc, char **argv)
     }
     int coid = message_connect(dpp, MSG_FLAG_SIDE_CHANNEL);
     struct sigevent ev;
-    SIGEV_PULSE_INIT(&ev, coid, SIGEV_PULSE_PRIO_INHERIT, TICK_CODE, 0);
+    SIGEV_PULSE_INIT(&ev, coid, prio, TICK_CODE, 0);
     timer_t tid;
     struct itimerspec its = {.it_value = {0, 100000000}, .it_interval = {1, 0}};
     if (coid == -1 || timer_create(CLOCK_MONOTONIC, &ev, &tid) == -1 || timer_settime(tid, 0, &its, NULL) == -1) {
@@ -496,6 +537,8 @@ int main(int argc, char **argv)
     sa.sa_handler = on_signal;
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGHUP, &sa, NULL);
+    sigaction(SIGQUIT, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
 
     dispatch_context_t *ctp = dispatch_context_alloc(dpp);
@@ -507,8 +550,16 @@ int main(int argc, char **argv)
         else if (errno != EINTR)
             break;
     }
-    /* The end: the lowest level's rate. */
-    fw_set_rate((long)S.mhz[S.nlevels - 1] * 1000000L);
-    fprintf(stderr, "dvfsmgr: ended, rate set to %d MHz\n", S.mhz[S.nlevels - 1]);
-    return 0;
+    /* The end: 1500 MHz, tried three times and read back. */
+    for (int i = 0; i < 3; i++) {
+        unsigned v;
+        if (fw_set_rate((long)DC_SAFE_MHZ * 1000000L) == 0 && fw_get(TAG_GET_RATE, CLK_ARM, &v) == 0 &&
+            v == (unsigned)DC_SAFE_MHZ * 1000000u) {
+            fprintf(stderr, "dvfsmgr: ended, rate %d MHz\n", DC_SAFE_MHZ);
+            return 0;
+        }
+        sleep(1);
+    }
+    fprintf(stderr, "dvfsmgr: ended, rate NOT confirmed at %d MHz\n", DC_SAFE_MHZ);
+    return 1;
 }

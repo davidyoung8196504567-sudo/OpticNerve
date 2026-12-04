@@ -361,10 +361,16 @@ int main(int argc, char **argv)
 			changed = 0;
 		}
 		double left = next - now_s();
-		if (screen_get_event(ctx, ev, left > 0 ? (uint64_t)(left * 1e9) : 0) != 0)
+		if (screen_get_event(ctx, ev, left > 0 ? (uint64_t)(left * 1e9) : 0) != 0) {
+			perror("power_panel: screen_get_event");
 			break;
+		}
 		int type = SCREEN_EVENT_NONE;
 		screen_get_event_property_iv(ev, SCREEN_PROPERTY_TYPE, &type);
+		if (type == SCREEN_EVENT_CLOSE) {
+			fprintf(stderr, "power_panel: closed by the window manager\n");
+			break;
+		}
 		if (type != SCREEN_EVENT_POINTER)
 			continue;
 		int p[2] = { 0, 0 }, b = 0;
@@ -380,8 +386,10 @@ int main(int argc, char **argv)
 			close_pressed = p[0] >= CLOSE_X && p[1] < TITLE_H;
 			changed = pressed >= 0 || close_pressed;
 		} else if (!down && was) { /* a release acts if it is on what was pressed */
-			if (close_pressed && p[0] >= CLOSE_X && p[1] < TITLE_H)
+			if (close_pressed && p[0] >= CLOSE_X && p[1] < TITLE_H) {
+				fprintf(stderr, "power_panel: closed from the panel\n");
 				closed = 1;
+			}
 			if (pressed >= 0) {
 				const struct button *bt = &buttons[pressed];
 				if (p[0] >= bt->x && p[0] < bt->x + bt->w && p[1] >= bt->y && p[1] < bt->y + bt->h)
@@ -392,6 +400,7 @@ int main(int argc, char **argv)
 			changed = 1;
 		}
 	}
+	fprintf(stderr, "power_panel: ended after %.1f s\n", now_s() - t0);
 	if (dvfs_fd >= 0)
 		close(dvfs_fd); /* the panel's level, if any, ends here */
 	screen_destroy_window(win);

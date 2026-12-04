@@ -43,6 +43,7 @@ int main(void)
 {
     int mhz[DC_MAX_LEVELS];
     dc_state s;
+    char buf[2048];
 
     /* DH01 the level table */
     CHECK(dc_parse_levels("2400,1500", mhz) == 2 && mhz[0] == 2400 && mhz[1] == 1500);
@@ -138,8 +139,59 @@ int main(void)
     in = sim(10, 50, 0, 5);
     CHECK(dc_tick(&s, &in) == 1);
 
+    /* DH09 (review C-11) a released hold does not leave Auto at the held level under a middling load */
+    int four[4] = {2400, 2000, 1800, 1500};
+    dc_init(&s, four, 4);
+    in = sim(1, 50, 0, 50);
+    dc_tick(&s, &in);
+    CHECK(dc_open(&s, 1, 100) == 0 && dc_set_mode(&s, 1, DC_SEMI) == 0 && dc_set_level(&s, 1, 0) == 0);
+    in = sim(2, 50, 0, 50);
+    CHECK(dc_tick(&s, &in) == 0);
+    dc_close(&s, 1);
+    for (int i = 3; i < 6; i++) {
+        in = sim(i, 50, 0, 50);
+        dc_tick(&s, &in);
+    }
+    CHECK(s.level == 3); /* Auto's own level at 50 % load: where it was before the hold */
+    /* the controller setting Auto itself, under a middling load: the same */
+    CHECK(dc_open(&s, 2, 200) == 0 && dc_set_mode(&s, 2, DC_SEMI) == 0 && dc_set_level(&s, 2, 0) == 0);
+    CHECK(dc_set_mode(&s, 2, DC_AUTO) == 0 && s.level == 3);
+    /* a non-controller's close in semi-automatic mode changes nothing */
+    CHECK(dc_open(&s, 3, 300) == 0 && dc_set_mode(&s, 2, DC_SEMI) == 0 && dc_set_level(&s, 2, 1) == 0);
+    dc_close(&s, 3);
+    CHECK(s.mode == DC_SEMI && s.level == 1);
+    dc_close(&s, 2);
+
+    /* DH10 (C-12) the cap's edges, the table's limits, a full client table, a stalled firmware's text */
+    dc_init(&s, two, 2);
+    in = sim(1, 70, 0, 95);
+    CHECK(dc_tick(&s, &in) == 1 && s.thermal_off); /* off at exactly 70 C */
+    in = sim(2, 65, 0, 95);
+    CHECK(dc_tick(&s, &in) == 1); /* still off at exactly 65 C */
+    in = sim(3, 64, 0, 95);
+    CHECK(dc_tick(&s, &in) == 0);
+    CHECK(dc_parse_levels("2400,1500,", mhz) == -1 && dc_parse_levels("2400,1500x", mhz) == -1);
+    CHECK(dc_parse_levels("2400,2000", mhz) == -1); /* the lowest must be at most 1500, the fallback */
+    CHECK(dc_parse_levels("3000,1500", mhz) == -1); /* above the firmware's maximum */
+    for (int i = 1; i <= DC_MAX_CLIENTS; i++)
+        CHECK(dc_open(&s, i, i) == 0);
+    CHECK(dc_open(&s, 99, 99) == ENFILE);
+    for (int i = 1; i <= DC_MAX_CLIENTS; i++)
+        dc_close(&s, i);
+    dc_fw_result(&s, 0);
+    dc_fw_result(&s, 0);
+    dc_fw_result(&s, 0);
+    dc_text_ext(&s, buf, sizeof buf, 1);
+    CHECK(strstr(buf, "firmware stalled\n") && strstr(buf, "lowest_only firmware") && s.level == 0);
+    in = sim(4, 50, 0, 95);
+    CHECK(dc_tick(&s, &in) == 1);
+
     /* DH08 the texts carry the sample number and the keys the panel reads */
-    char buf[2048];
+    dc_init(&s, two, 2);
+    for (int i = 1; i <= 10; i++) {
+        in = sim(i, 50, 0, 5);
+        dc_tick(&s, &in);
+    }
     dc_text(&s, buf, sizeof buf);
     CHECK(strstr(buf, "Mode = Auto (0)") && strstr(buf, "sample 10") && strstr(buf, "* Level 1: 1500 MHz"));
     dc_text_ext(&s, buf, sizeof buf, 42);

@@ -1,0 +1,231 @@
+"""The Pi 5 DVFS tests (marker `pi`, run with --pi): dvfsmgr-rpi5, dvfs_hold and the power panel, built here with the
+SDP and run from a folder of their own on the target.
+
+    python -m pytest --pi -m pi test_dvfs.py
+    python -m pytest --pi --watched -m watched test_dvfs.py      the panel click test (moves the pointer)
+
+The clock is the firmware's, so each test that changes it leaves it at 1500 MHz, and the module's teardown checks
+that. Load runs at the top level for at most LOAD_S seconds, in loops that end themselves: the design allows nothing
+longer at 2.4 GHz until the ten-minute heat test (SD6) has run. The panel is started detached ((cmd &) with every stream redirected): pi_ssh.sh's session otherwise lasts as long
+as the panel. They skip, rather than disturb, while a manager or a
+power panel of someone else's is running.
+"""
+import os
+import re
+import subprocess
+import shutil
+import sys
+import time
+import uuid
+from pathlib import Path
+
+import pytest
+
+from conftest import ROOT, SH, TOOLS, pi_ssh, run
+
+pytestmark = [pytest.mark.pi, pytest.mark.slow]
+
+LEVELS = [2400, 2000, 1800, 1500]
+LOAD_S = 8
+
+
+@pytest.fixture(scope="session")
+def dvfs_build(tmp_path_factory):
+    """dvfs/ built for aarch64le in a scratch copy (with agent/demo, whose font the panel uses)."""
+    sdp = Path(os.environ.get("QNX_SDP_DIR") or Path.home() / "qnx805")
+    if not (sdp / "qnxsdp-env.sh").is_file() or not SH:
+        pytest.skip(f"no QNX SDP at {sdp} (set QNX_SDP_DIR)")
+    work = tmp_path_factory.mktemp("dvfs")
+    shutil.copytree(ROOT / "dvfs", work / "dvfs", ignore=shutil.ignore_patterns("build"))
+    shutil.copytree(ROOT / "agent" / "demo", work / "agent" / "demo")
+    env = dict(os.environ, QNX_SDP_DIR=str(sdp), WORK=str(work / "dvfs"))
+    shell = SH if os.name == "nt" else (shutil.which("bash") or SH)
+    r = subprocess.run([shell, "-c", '. "$QNX_SDP_DIR/qnxsdp-env.sh" > /dev/null && make -C "$WORK"'],
+                       env=env, capture_output=True, text=True, timeout=600)
+    assert r.returncode == 0, (r.stdout + r.stderr)[-3000:]
+    return work / "dvfs"
+
+
+def ssh(cmd, timeout=120):
+    rc, out = pi_ssh(cmd, timeout=timeout)
+    return rc, out
+
+
+def ext(work):
+    """/dev/dvfs_ext as a dict."""
+    rc, out = ssh(f"{work}/dvfs_hold -read ext")
+    assert rc == 0, out
+    return dict(line.split(" ", 1) for line in out.splitlines() if " " in line)
+
+
+def firmware_hz():
+    rc, out = ssh("vcmailbox 0x00030002 8 8 3 0")
+    words = out.split()
+    assert rc == 0 and len(words) >= 7 and words[5] == "0x00000003", out
+    return int(words[6], 16)
+
+
+def wait_for(pred, secs, step=0.5):
+    end = time.monotonic() + secs
+    while time.monotonic() < end:
+        v = pred()
+        if v:
+            return v
+        time.sleep(step)
+    return pred()
+
+
+@pytest.fixture(scope="module")
+def dvfs(target, dvfs_build):
+    """The four programs in a folder of their own on the target, the manager running with four levels; afterwards the
+    manager stopped, the clock checked at 1500 MHz and the folder removed."""
+    import on_env
+    rc, out = ssh("pidin -f an | grep -c -e '[d]vfsmgr-rpi5' -e '[p]ower_panel'")
+    if out.strip() not in ("", "0"):
+        pytest.skip("a DVFS manager or power panel is already running on the target")
+    work = f"/data/home/{os.environ['ON_LOGIN_USER']}/dvfstest-{uuid.uuid4().hex[:12]}"
+    rc, out = ssh(f"mkdir {work}")
+    assert rc == 0, out
+    files = [str(dvfs_build / "build" / "aarch64le" / n) for n in ("dvfsmgr-rpi5", "dvfs_hold", "dvfs_core_test",
+                                                                    "power_panel")]
+    files.append(str(dvfs_build / "qnx" / "dvfsmgr.sh"))
+    dest = f"{os.environ['ON_LOGIN_USER']}@{on_env.ssh_host()}:{work}/"
+    r = subprocess.run(["scp", "-q", "-o", "BatchMode=yes", "-P", os.environ["ON_SSH_PORT"], *files, dest],
+                       capture_output=True, text=True, timeout=120)
+    if r.returncode:   # no key on the target: the password, as pi_ssh.sh falls back to it
+        r = subprocess.run(["scp", "-q", "-o", "PubkeyAuthentication=no", "-P", os.environ["ON_SSH_PORT"], *files, dest],
+                           env=dict(os.environ, SSH_ASKPASS=str(TOOLS / "pi_askpass.sh"),
+                                    SSH_ASKPASS_REQUIRE="force", DISPLAY="x"),
+                           capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    rc, out = ssh(f"chmod 755 {work}/* && rs sh {work}/dvfsmgr.sh start -l {','.join(map(str, LEVELS))}")
+    assert rc == 0 and "started" in out, out
+    try:
+        assert wait_for(lambda: ext(work).get("sample", "0") != "0", 5), "no sample from the manager"
+        yield work
+    finally:
+        ssh(f"slay -f power_panel >/dev/null 2>&1; rs sh {work}/dvfsmgr.sh stop")
+        hz = firmware_hz()
+        ssh(f"rm -r {work}")
+        assert hz == 1500000000, f"the clock was left at {hz} Hz"
+
+
+def test_dvfs_core_test(dvfs):
+    """DH01-DH08: the policy core's own checks, on the target."""
+    rc, out = ssh(f"{dvfs}/dvfs_core_test")
+    assert rc == 0 and out.strip().startswith("PASS"), out[-1500:]
+
+
+def test_status_texts_agree(dvfs):
+    """DM01: /dev/dvfs, /dev/dvfs_ext and GETSTATUS give the same mode, level, rate and voltage."""
+    rc, out = ssh(f"cd {dvfs} && ./dvfs_hold -read ext && echo === && ./dvfs_hold -read && echo === && "
+                  f"./dvfs_hold -status")
+    assert rc == 0, out
+    e_txt, d_txt, s_txt = out.split("===")
+    e = dict(l.split(" ", 1) for l in e_txt.strip().splitlines())
+    s = dict(l.split(" ", 1) for l in s_txt.strip().splitlines())
+    assert e["levels"] == ",".join(map(str, LEVELS))
+    assert int(s["total_pwrlvl"]) == len(LEVELS)
+    # the sample may move on between the three reads; mode and level do not at idle
+    assert s["mode"] == ("0" if e["mode"] == "auto" else "1") and s["pwrlevl"] == e["level"], out
+    assert f"* Level {e['level']}:" in d_txt and "Mode = Auto (0)" in d_txt, d_txt
+    assert int(s["freq"]) * 1000 == int(e["rate_hz"]) or abs(int(s["freq"]) * 1000 - int(e["rate_hz"])) < 1e6
+    assert re.search(r"^sample \d+$", d_txt, re.M) and e["firmware"] == "ok" and e["throttled"] == "0x0", out
+
+
+def test_each_level_is_set_and_released(dvfs):
+    """DM02: each level, held by a client, is the firmware's rate as set and as measured; its end returns to Auto."""
+    for i, mhz in enumerate(LEVELS):
+        rc, out = ssh(f"(sleep 4) | {dvfs}/dvfs_hold -level {i} & sleep 2.5; {dvfs}/dvfs_hold -read ext; "
+                      f"vcmailbox 0x00030002 8 8 3 0; wait")
+        assert rc == 0, out
+        e = dict(l.split(" ", 1) for l in out.splitlines() if " " in l and not l.startswith("0x"))
+        fw = [l.split() for l in out.splitlines() if l.startswith("0x")][0]
+        assert int(fw[6], 16) == mhz * 1000000, f"the firmware's rate while held: {fw}"
+        assert e["mode"] == "semi" and e["level"] == str(i), out
+        assert int(e["rate_hz"]) == mhz * 1000000, out
+        assert abs(int(e["measured_hz"]) - mhz * 1000000) < mhz * 10000, out   # within 1 %
+    assert wait_for(lambda: ext(dvfs)["mode"] == "auto" and ext(dvfs)["controller_pid"] == "0", 4)
+
+
+def test_requests_refused(dvfs):
+    """DM15 and the request checks: manual mode is refused, a level outside the table is refused, a second client
+    cannot take a level another holds, a minimum is refused outside Auto."""
+    rc, out = ssh(f"printf 'mode 2\\nlevel 9\\nmode 7\\n' | {dvfs}/dvfs_hold -serve")
+    assert rc == 0, out
+    lines = out.strip().splitlines()
+    assert lines[0].startswith("err") and "supported" in lines[0].lower(), lines   # ENOTSUP
+    assert lines[1] == "err Invalid argument" and lines[2] == "err Invalid argument", lines
+    rc, out = ssh(f"(sleep 4) | {dvfs}/dvfs_hold -level 3 & sleep 1.5; "
+                  f"printf 'level 2\\nmin 0\\n' | {dvfs}/dvfs_hold -serve; wait")
+    lines = [l for l in out.strip().splitlines() if l.startswith(("ok", "err"))]
+    assert lines[0].startswith("err") and "busy" in lines[0].lower(), out   # EBUSY
+    assert lines[1] == "err Permission denied", out   # EACCES: a minimum outside Auto
+    assert wait_for(lambda: ext(dvfs)["mode"] == "auto", 4)
+
+
+def test_auto_follows_load(dvfs):
+    """DM06: Auto goes to the top level under load on all four CPUs and back to the lowest after it. The loops end
+    themselves after LOAD_S seconds."""
+    assert wait_for(lambda: ext(dvfs)["level"] == "3", 10), "not at the lowest level at idle"
+    busy = f"e=$(( $(date +%s) + {LOAD_S} )); while [ $(date +%s) -lt $e ]; do :; done"
+    rc, out = ssh(f"for i in 1 2 3 4; do sh -c '{busy}' & done; sleep 4; {dvfs}/dvfs_hold -read ext; wait")
+    assert rc == 0, out
+    e = dict(l.split(" ", 1) for l in out.splitlines() if " " in l)
+    assert e["level"] == "0" and int(e["rate_hz"]) == LEVELS[0] * 1000000, out
+    assert max(int(x) for x in e["load"].split(",")) >= 80, out
+    assert wait_for(lambda: ext(dvfs)["level"] == "3", 15), "Auto did not come back down after the load"
+
+
+def test_minimum_holds_in_auto(dvfs):
+    """DM: a client's minimum keeps Auto at or above it at idle, and its end lets Auto go down."""
+    rc, out = ssh(f"(sleep 5) | {dvfs}/dvfs_hold -min 1 & sleep 3; {dvfs}/dvfs_hold -read ext; wait")
+    e = dict(l.split(" ", 1) for l in out.splitlines() if " " in l)
+    assert e["mode"] == "auto" and e["level"] == "1" and int(e["rate_hz"]) == LEVELS[1] * 1000000, out
+    assert wait_for(lambda: ext(dvfs)["level"] == "3", 10)
+
+
+def test_power_panel_shows(dvfs, tmp_path):
+    """PP: the power panel comes up full screen with the manager's values (title bar colour, the Auto button lit)."""
+    from PIL import Image
+    rc, out = ssh(f"cd {dvfs} && (nohup ./power_panel 20 > pp.log 2>&1 < /dev/null &) > /dev/null 2>&1 < /dev/null; sleep 3; "
+                  f"pidin -f an | grep -c '[p]ower_panel'")
+    assert rc == 0 and out.strip().endswith("1"), out
+    png = tmp_path / "panel.png"
+    rc, out = run([sys.executable, str(TOOLS / "vnc_snapshot.py"), "-", "-", str(png)], timeout=60)
+    ssh("slay -f power_panel")
+    assert rc == 0, out
+    im = Image.open(png).convert("RGB")
+    assert im.getpixel((1000, 100)) == (0x0a, 0x3d, 0x62), "no title bar: the panel is not on the screen"
+    assert im.getpixel((80, im.height - 150)) == (0x3f, 0xa9, 0xf5), "the Auto button is not lit in Auto"
+
+
+@pytest.mark.watched
+def test_power_panel_click(dvfs):
+    """PP: a click on a level through the agent sets it and the panel holds it; the close X ends the hold."""
+    rc, out = ssh(f"cd {dvfs} && (nohup ./power_panel 60 > pp.log 2>&1 < /dev/null &) > /dev/null 2>&1 < /dev/null; sleep 3")
+    assert rc == 0, out
+    try:
+        # the buttons: Auto then the levels, in a row 170 px above the bottom of a 1920 x 1080 screen
+        w = (1920 - 120 - 30 * len(LEVELS)) // (len(LEVELS) + 1)
+        x = 60 + 2 * (w + 30) + w // 2   # the second level
+        rc, out = run([sys.executable, str(TOOLS / "vnc_input.py"), "-", "-", f"click:{x},970",
+                       "move:1000,600", "wait:2"], timeout=60)
+        assert rc == 0, out
+        e = ext(dvfs)
+        assert e["mode"] == "semi" and e["level"] == "1" and e["controller_pid"] != "0", e
+        rc, out = run([sys.executable, str(TOOLS / "vnc_input.py"), "-", "-", "click:1865,55", "wait:2"],
+                      timeout=60)
+        assert rc == 0, out
+        assert wait_for(lambda: ext(dvfs)["mode"] == "auto" and ext(dvfs)["controller_pid"] == "0", 4)
+    finally:
+        ssh("slay -f power_panel >/dev/null 2>&1")
+
+
+def test_restore_after_a_kill(dvfs):
+    """DM: the manager killed with -9 (no chance to restore itself) while a level above the lowest is held:
+    dvfsmgr.sh's shell sets 1500 MHz. Last in the module: the manager is gone afterwards."""
+    rc, out = ssh(f"(sleep 30) | {dvfs}/dvfs_hold -level 0 & sleep 2; vcmailbox 0x00030002 8 8 3 0; "
+                  f"rs slay -s KILL dvfsmgr-rpi5; sleep 6; slay -f dvfs_hold >/dev/null 2>&1; echo done")
+    assert "0x8f0d1800" in out, f"the level was not held before the kill: {out}"   # 2,400,000,000
+    assert firmware_hz() == 1500000000, "the clock was not restored after the manager was killed"
