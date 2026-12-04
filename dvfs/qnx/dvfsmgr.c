@@ -99,32 +99,57 @@ static void kids_set(pid_t old, pid_t now)
     kids_save();
 }
 
-/* Kills the process if it is still a vcmailbox (a process ID can be reused). */
-static void kill_call(pid_t pid)
+/* 1 while the process is a vcmailbox (a process ID can be reused). */
+static int is_call(pid_t pid)
 {
     char path[64], exe[256] = {0};
     snprintf(path, sizeof path, "/proc/%d/exefile", pid);
     int fd = open(path, O_RDONLY);
     if (fd < 0)
-        return;
+        return 0;
     ssize_t n = read(fd, exe, sizeof exe - 1);
     close(fd);
-    if (n > 0 && strstr(exe, "vcmailbox"))
-        kill(pid, SIGKILL);
+    return n > 0 && strstr(exe, "vcmailbox") != NULL;
 }
 
-static void kill_calls(void)
+/* Kills the call and waits up to 1 s for it to go; 1 if it is still there. */
+static int kill_call(pid_t pid)
 {
+    if (!is_call(pid))
+        return 0;
+    kill(pid, SIGKILL);
+    for (int i = 0; i < 100; i++) {
+        if (!is_call(pid))
+            return 0;
+        usleep(10000);
+    }
+    return 1;
+}
+
+/* Kills every recorded call; keeps only the survivors in the record and returns how many there are. */
+static int kill_calls(void)
+{
+    pid_t all[2 * MAX_KIDS];
+    int n = 0, pid;
     FILE *f = fopen(KIDS_FILE, "r");
-    int pid;
     if (f) {
-        while (fscanf(f, "%d", &pid) == 1)
-            kill_call(pid);
+        while (n < MAX_KIDS && fscanf(f, "%d", &pid) == 1)
+            all[n++] = pid;
         fclose(f);
     }
     for (int i = 0; i < MAX_KIDS; i++)
         if (kids[i])
-            kill_call(kids[i]);
+            all[n++] = kids[i];
+    memset(kids, 0, sizeof kids);
+    int left = 0;
+    for (int i = 0; i < n; i++)
+        if (kill_call(all[i]) && left < MAX_KIDS)
+            kids[left++] = all[i];
+    if (left)
+        kids_save();
+    else
+        unlink(KIDS_FILE);
+    return left;
 }
 
 /* ---- firmware, through vcmailbox ---- */
@@ -262,11 +287,12 @@ static int fw_set_rate(long hz)
 {
     unsigned in[3] = {CLK_ARM, (unsigned)hz, 0}, out[2];
     int n = fw_call(TAG_SET_RATE, 12, 8, in, 3, out, 2);
+    unsigned got = n >= 2 ? out[1] : 0;
+    if (n >= 2 && got != (unsigned)hz)
+        n = -1; /* answered with another rate: a failure, for the stall count too */
     dc_fw_result(&S, n >= 2);
-    if (n >= 2 && out[1] != (unsigned)hz)
-        n = -1; /* answered with another rate */
     if (verbose)
-        fprintf(stderr, "dvfsmgr: set %ld Hz -> %s %u\n", hz, n >= 2 ? "answer" : "failed", n >= 2 ? out[1] : 0);
+        fprintf(stderr, "dvfsmgr: set %ld Hz -> %s %u\n", hz, n >= 2 ? "answer" : "failed", got);
     return n >= 2 ? 0 : -1;
 }
 
@@ -503,8 +529,12 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, struct dvfs_ocb *o
 /* -r: the restore, for dvfsmgr.sh. */
 static int restore(void)
 {
-    kill_calls();
-    unlink(KIDS_FILE);
+    int stuck = kill_calls();
+    if (stuck) {
+        /* a set still in the driver could land after ours: not confirmed, so that the guardian tries again */
+        fprintf(stderr, "dvfsmgr: restore NOT confirmed: %d firmware call(s) did not end (%s)\n", stuck, KIDS_FILE);
+        return 1;
+    }
     unsigned v;
     int ok = fw_set_rate((long)DC_SAFE_MHZ * 1000000L) == 0;
     for (int i = 0; ok && i < 2; i++) {
@@ -512,7 +542,7 @@ static int restore(void)
         ok = fw_get(TAG_GET_RATE, CLK_ARM, &v) == 0 && v == (unsigned)DC_SAFE_MHZ * 1000000u;
     }
     if (ok)
-        unlink(KIDS_FILE); /* written again by this restore's own calls, all ended */
+        ok = kill_calls() == 0; /* this restore's own calls, all ended (and the record removed) */
     fprintf(stderr, "dvfsmgr: restore %s\n", ok ? "confirmed 1500 MHz" : "NOT confirmed");
     return ok ? 0 : 1;
 }
@@ -615,7 +645,7 @@ int main(int argc, char **argv)
     }
     int coid = message_connect(dpp, MSG_FLAG_SIDE_CHANNEL);
     struct sigevent ev;
-    SIGEV_PULSE_INIT(&ev, coid, prio, TICK_CODE, 0);
+    SIGEV_PULSE_INIT(&ev, coid, 63, TICK_CODE, 0); /* queued ahead of any client's request */
     timer_t tid;
     struct itimerspec its = {.it_value = {0, 100000000}, .it_interval = {1, 0}};
     if (coid == -1 || timer_create(CLOCK_MONOTONIC, &ev, &tid) == -1 || timer_settime(tid, 0, &its, NULL) == -1) {
@@ -643,13 +673,16 @@ int main(int argc, char **argv)
             break;
     }
     /* The end: this manager's calls in flight ended, then 1500 MHz, tried three times and read back. */
-    kill_calls();
+    int stuck = kill_calls();
     for (int i = 0; i < 3; i++) {
         unsigned v;
         if (fw_set_rate((long)DC_SAFE_MHZ * 1000000L) == 0 && fw_get(TAG_GET_RATE, CLK_ARM, &v) == 0 &&
             v == (unsigned)DC_SAFE_MHZ * 1000000u) {
+            if (stuck || kill_calls()) { /* a stuck set could still land: the guardian's restore keeps watch */
+                fprintf(stderr, "dvfsmgr: ended, rate %d MHz, but firmware calls did not end\n", DC_SAFE_MHZ);
+                return 1;
+            }
             fprintf(stderr, "dvfsmgr: ended, rate %d MHz\n", DC_SAFE_MHZ);
-            unlink(KIDS_FILE);
             return 0;
         }
         sleep(1);

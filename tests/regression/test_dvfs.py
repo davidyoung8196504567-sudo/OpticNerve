@@ -234,7 +234,7 @@ def test_thermal_cap(dvfs):
         assert wait_for(lambda: ext(dvfs).get("sample", "0") not in ("0", "1"), 5)
         rc, out = ssh(f"(sleep 4) | {dvfs}/dvfs_hold -level 0 & sleep 2.5; {dvfs}/dvfs_hold -read ext; wait")
         e = dict(l.split(" ", 1) for l in out.splitlines() if " " in l)
-        assert e["mode"] == "semi" and e["level"] == "3" and "temperature" in e["lowest_only"], out
+        assert e["mode"] == "semi" and e["level"] == "3" and "temperature" in e["lowest_only"].split(), out
         assert int(e["rate_hz"]) == LEVELS[-1] * 1000000 and e["allowed_from"] == "3", out
     finally:
         rc, out = ssh(f"rs sh {dvfs}/dvfsmgr.sh stop && rs sh {dvfs}/dvfsmgr.sh start -l {','.join(map(str, LEVELS))}")
