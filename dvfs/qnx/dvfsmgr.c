@@ -115,38 +115,49 @@ static int is_call(pid_t pid)
     return n > 0 && strstr(exe, "vcmailbox") != NULL;
 }
 
-/* Kills the call and waits up to 1 s for it to go; 1 if it is still there. */
-static int kill_call(pid_t pid)
+/* Kills every recorded call (each process ID once), then waits up to 1 s in all for them to go; keeps only the
+ * survivors in the record and returns how many there are. */
+static int add_pid(pid_t *all, int n, pid_t pid)
 {
-    if (!is_call(pid))
-        return 0;
-    kill(pid, SIGKILL);
-    for (int i = 0; i < 100; i++) {
-        if (!is_call(pid))
-            return 0;
-        usleep(10000);
-    }
-    return 1;
+    for (int k = 0; k < n; k++)
+        if (all[k] == pid)
+            return n;
+    if (pid > 0 && n < 2 * MAX_KIDS)
+        all[n++] = pid;
+    return n;
 }
 
-/* Kills every recorded call; keeps only the survivors in the record and returns how many there are. */
 static int kill_calls(void)
 {
     pid_t all[2 * MAX_KIDS];
     int n = 0, pid;
     FILE *f = fopen(KIDS_FILE, "r");
     if (f) {
-        while (n < MAX_KIDS && fscanf(f, "%d", &pid) == 1)
-            all[n++] = pid;
+        while (fscanf(f, "%d", &pid) == 1)
+            n = add_pid(all, n, pid);
         fclose(f);
     }
     for (int i = 0; i < MAX_KIDS; i++)
-        if (kids[i])
-            all[n++] = kids[i];
+        n = add_pid(all, n, kids[i]);
     memset(kids, 0, sizeof kids);
-    int left = 0;
     for (int i = 0; i < n; i++)
-        if (kill_call(all[i]) && left < MAX_KIDS)
+        if (is_call(all[i]))
+            kill(all[i], SIGKILL);
+    int left = 0;
+    for (int t = 0; t < 100; t++) {
+        left = 0;
+        for (int i = 0; i < n; i++)
+            if (all[i] && is_call(all[i]))
+                left++;
+            else
+                all[i] = 0;
+        if (!left)
+            break;
+        usleep(10000);
+    }
+    left = 0;
+    for (int i = 0; i < n; i++)
+        if (all[i] && left < MAX_KIDS)
             kids[left++] = all[i];
     if (left)
         kids_save();
@@ -363,6 +374,35 @@ static void load_sample(dc_sample *o)
     o->ncpu = wall_prev ? ncpu : 0;
 }
 
+/* ---- the fan, read in a thread of its own: /dev/fan has no time limit, and a driver that stops replying must not
+ * stop the tick (and with it the temperature cap) ---- */
+
+static pthread_mutex_t fan_lock = PTHREAD_MUTEX_INITIALIZER;
+static int fan_rpm = -1;
+static time_t fan_at = -100; /* CLOCK_MONOTONIC seconds of the last good read */
+
+static void *fan_thread(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        int fd = open("/dev/fan", O_RDONLY);
+        if (fd >= 0) {
+            char b[16] = {0};
+            if (read(fd, b, sizeof b - 1) > 0) {
+                struct timespec now;
+                clock_gettime(CLOCK_MONOTONIC, &now);
+                pthread_mutex_lock(&fan_lock);
+                fan_rpm = atoi(b);
+                fan_at = now.tv_sec;
+                pthread_mutex_unlock(&fan_lock);
+            }
+            close(fd);
+        }
+        sleep(1);
+    }
+    return NULL;
+}
+
 /* ---- the tick: sample, decide, apply ---- */
 
 static void tick(void)
@@ -379,14 +419,11 @@ static void tick(void)
     int n = fw_call(TAG_GET_THROTTLED, 4, 4, zero, 1, thr, 1);
     dc_fw_result(&S, n == 1);
     in.throttled = n == 1 ? (int)(thr[0] & 0x7fffffff) : -1;
-    in.fan = -1;
-    int fd = open("/dev/fan", O_RDONLY);
-    if (fd >= 0) {
-        char b[16] = {0};
-        if (read(fd, b, sizeof b - 1) > 0)
-            in.fan = atoi(b);
-        close(fd);
-    }
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    pthread_mutex_lock(&fan_lock);
+    in.fan = now.tv_sec - fan_at <= 3 ? fan_rpm : -1;
+    pthread_mutex_unlock(&fan_lock);
     load_sample(&in);
 
     if (S.fw == DC_FW_STALLED && in.rate_hz != (long)DC_SAFE_MHZ * 1000000L) {
@@ -535,19 +572,17 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, struct dvfs_ocb *o
 static int restore(void)
 {
     int stuck = kill_calls();
-    if (stuck) {
-        /* a set still in the driver could land after ours: not confirmed, so that the guardian tries again */
-        fprintf(stderr, "dvfsmgr: restore NOT confirmed: %d firmware call(s) did not end (%s)\n", stuck, KIDS_FILE);
-        return 1;
-    }
+    if (stuck) /* a set still in the driver could land after ours: set anyway, but not confirmed, so that the
+                * guardian sets again every 5 s until none is left */
+        fprintf(stderr, "dvfsmgr: %d firmware call(s) did not end (%s): restore not confirmable\n", stuck, KIDS_FILE);
     unsigned v;
     int ok = fw_set_rate((long)DC_SAFE_MHZ * 1000000L) == 0;
     for (int i = 0; ok && i < 2; i++) {
         sleep(1);
         ok = fw_get(TAG_GET_RATE, CLK_ARM, &v) == 0 && v == (unsigned)DC_SAFE_MHZ * 1000000u;
     }
-    if (ok)
-        ok = kill_calls() == 0; /* this restore's own calls, all ended (and the record removed) */
+    if (kill_calls() || stuck) /* this restore's own calls, all ended (and the record removed), and none before */
+        ok = 0;
     fprintf(stderr, "dvfsmgr: restore %s\n", ok ? "confirmed 1500 MHz" : "NOT confirmed");
     return ok ? 0 : 1;
 }
@@ -678,6 +713,17 @@ int main(int argc, char **argv)
     sigaction(SIGQUIT, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
 
+    /* the fan thread at priority 10, round robin, like an application: it only feeds the status */
+    pthread_attr_t fa;
+    struct sched_param fsp = {.sched_priority = 10};
+    pthread_attr_init(&fa);
+    pthread_attr_setinheritsched(&fa, PTHREAD_EXPLICIT_SCHED);
+    pthread_attr_setschedpolicy(&fa, SCHED_RR);
+    pthread_attr_setschedparam(&fa, &fsp);
+    pthread_attr_setdetachstate(&fa, PTHREAD_CREATE_DETACHED);
+    pthread_t ft;
+    if (pthread_create(&ft, &fa, fan_thread, NULL) != 0)
+        fprintf(stderr, "dvfsmgr: no fan thread; the fan reads as unknown\n");
     dispatch_context_t *ctp = dispatch_context_alloc(dpp);
     fprintf(stderr, "dvfsmgr: serving /dev/dvfs and /dev/dvfs_ext, %d levels\n", n);
     while (!stopping) {

@@ -20,12 +20,13 @@ GUARD_PID=/dev/shmem/dvfsmgr-guard.pid
 running() { [ -e /dev/dvfs ]; }
 alive() { [ -f "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null; }
 
-# restore TRIES [guard]: up to TRIES rounds 5 s apart; as the guardian, it stops when a new manager runs.
+# restore TRIES [guard]: up to TRIES rounds 5 s apart, at the guardian's priority; as the guardian, it stops when a
+# new manager runs (from the second round: the dead manager's /dev/dvfs can still be seen at the first).
 restore() {
     i=0
     while [ $i -lt "$1" ]; do
-        [ "$2" = guard ] && running && { echo "dvfsmgr.sh: a new manager runs; restore left to it" >>$LOG; return 0; }
-        if "$D/dvfsmgr-rpi5" -r >>$LOG 2>&1; then
+        [ "$2" = guard ] && [ $i -gt 0 ] && running && { echo "dvfsmgr.sh: a new manager runs; restore left to it" >>$LOG; return 0; }
+        if on -p 65f "$D/dvfsmgr-rpi5" -r >>$LOG 2>&1; then
             echo "dvfsmgr.sh: restored 1500 MHz $(date -u)" >>$LOG
             return 0
         fi

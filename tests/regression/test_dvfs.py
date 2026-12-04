@@ -118,10 +118,11 @@ def test_dvfs_core_test(dvfs):
 
 
 def test_priorities(dvfs):
-    """DP: the manager runs FIFO at 64, the first privileged priority, and its guardian at 65, above it (E-02)."""
+    """DP: the manager runs FIFO at 64, the first privileged priority (its fan reader at 10), and its guardian at 65,
+    above it (E-02, G-02)."""
     rc, mgr = ssh("rs pidin -p $(cat /dev/shmem/dvfsmgr-rpi5.pid) -f p")
     rc2, guard = ssh("rs pidin -p $(cat /dev/shmem/dvfsmgr-guard.pid) -f p")
-    assert rc == 0 and mgr.split()[1:] == ["64f"], mgr
+    assert rc == 0 and mgr.split()[1:] == ["64f", "10r"], mgr  # the main thread, then the fan thread
     assert rc2 == 0 and guard.split()[1:] == ["65f"], guard
 
 
