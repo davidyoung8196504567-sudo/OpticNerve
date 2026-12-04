@@ -214,8 +214,9 @@ static int send(int fd, int cmd, int reql)
 static void press(const struct button *b)
 {
 	int e;
+	/* its own copy, taken under the lock: the reader may close dvfs_fd meanwhile, and the number be reused */
 	pthread_mutex_lock(&rlock);
-	int fd = dvfs_fd;
+	int fd = have_status && dvfs_fd >= 0 ? fcntl(dvfs_fd, F_DUPFD_CLOEXEC, 0) : -1;
 	pthread_mutex_unlock(&rlock);
 	if (fd < 0) {
 		snprintf(message, sizeof message, "No DVFS Manager");
@@ -234,6 +235,7 @@ static void press(const struct button *b)
 		snprintf(message, sizeof message, "Refused: %s", strerror(e));
 	else
 		snprintf(message, sizeof message, "Set: %s", b->label);
+	close(fd);
 	read_status();
 }
 

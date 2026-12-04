@@ -85,39 +85,47 @@ static int stop_coid = -1; /* the signal handler's pulse wakes the receive, so t
 /* The firmware calls in flight or abandoned, by process ID, also in KIDS_FILE: a set that lands late would undo a
  * restore, so the restore (-r, and the manager's own end) kills them first. */
 #define KIDS_FILE "/dev/shmem/dvfsmgr-rpi5.calls"
-#define KIDS_NEW "/dev/shmem/dvfsmgr-rpi5.calls.new"
 #define MGR_PID_FILE "/dev/shmem/dvfsmgr-rpi5.pid" /* written by dvfsmgr.sh */
 #define BEAT_SHM "/dvfsmgr-rpi5.beat" /* /dev/shmem/dvfsmgr-rpi5.beat */
 static char *beat;                    /* mapped once: writing it is a store, not a kernel call that could block */
-#define MAX_KIDS 16
-static pid_t kids[MAX_KIDS];
+#define MAX_KIDS 16 /* the calls one manager may have; one slot more is kept for the 1500 MHz set and its reading */
+#define NKIDS (MAX_KIDS + 1)
+static pid_t kids[NKIDS];
+static int safe_call; /* set while the 1500 MHz set and its reading are made: they may take the kept slot */
 
-/* The record is written whole to a new file and renamed over the old one, so that it is never seen half written.
- * (/dev/shmem has no symbolic links, and its sticky bit keeps other users from removing root's files; a file of the
- * same name that someone made first is removed, and O_EXCL takes only a new one.) */
-static void kids_save(void)
+/* The record: one line of 10 digits for each slot (0 when free), always written whole with one write() at its
+ * start, which /dev/shmem serves as one message, and read with one read(): it is never seen half written. (A new
+ * file renamed over it is not possible: rename() on /dev/shmem fails with ENOSYS, measured.) It is made anew by each
+ * process that writes it (O_EXCL after the unlink: /dev/shmem has no symbolic links, and its sticky bit keeps other
+ * users from removing or replacing root's files), and removed when no call is left. */
+#define REC_LINE 11
+static int rec_fd = -1;
+
+static int kids_save(void)
 {
-    unlink(KIDS_NEW);
-    int fd = open(KIDS_NEW, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-    if (fd < 0)
-        return;
-    char b[16 * MAX_KIDS];
-    int len = 0;
-    for (int i = 0; i < MAX_KIDS; i++)
-        if (kids[i])
-            len += snprintf(b + len, sizeof b - (size_t)len, "%d\n", kids[i]);
-    int ok = write(fd, b, (size_t)len) == len;
-    close(fd);
-    if (ok)
-        rename(KIDS_NEW, KIDS_FILE);
-    else
-        unlink(KIDS_NEW);
+    char b[REC_LINE * NKIDS + 1];
+    for (int i = 0; i < NKIDS; i++)
+        snprintf(b + i * REC_LINE, REC_LINE + 1, "%010d\n", kids[i]);
+    for (int t = 0; t < 3; t++) {
+        if (rec_fd < 0) { /* someone else's file made between the unlink and the open: again */
+            unlink(KIDS_FILE);
+            rec_fd = open(KIDS_FILE, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+            if (rec_fd < 0)
+                continue;
+        }
+        if (pwrite(rec_fd, b, REC_LINE * NKIDS, 0) == REC_LINE * NKIDS)
+            return 0;
+        close(rec_fd);
+        rec_fd = -1;
+    }
+    fprintf(stderr, "dvfsmgr: the record %s not written: %s\n", KIDS_FILE, strerror(errno));
+    return -1;
 }
 
 /* 0 when it was there and is now set (or cleared); -1 when the table is full. */
 static int kids_set(pid_t old, pid_t now)
 {
-    for (int i = 0; i < MAX_KIDS; i++)
+    for (int i = 0; i < NKIDS; i++)
         if (kids[i] == old) {
             kids[i] = now;
             kids_save();
@@ -149,7 +157,7 @@ static int is_call(pid_t pid)
 static void reap_abandoned(void)
 {
     int changed = 0, st;
-    for (int i = 0; i < MAX_KIDS; i++)
+    for (int i = 0; i < NKIDS; i++)
         if (kids[i] && (waitpid(kids[i], &st, WNOHANG) == kids[i] || !is_call(kids[i]))) {
             kids[i] = 0;
             changed = 1;
@@ -165,23 +173,33 @@ static int add_pid(pid_t *all, int n, pid_t pid)
     for (int k = 0; k < n; k++)
         if (all[k] == pid)
             return n;
-    if (pid > 0 && n < 2 * MAX_KIDS)
+    if (pid > 0 && n < 2 * NKIDS)
         all[n++] = pid;
     return n;
 }
 
 static int kill_calls(void)
 {
-    pid_t all[2 * MAX_KIDS];
-    int n = 0, pid;
-    FILE *f = fopen(KIDS_FILE, "r");
+    pid_t all[2 * NKIDS];
+    int n = 0;
+    char b[REC_LINE * NKIDS + 1];
     struct stat fst;
-    if (f && fstat(fileno(f), &fst) == 0 && fst.st_uid == 0) /* only root's record */
-        while (fscanf(f, "%d", &pid) == 1)
-            n = add_pid(all, n, pid);
-    if (f)
-        fclose(f);
-    for (int i = 0; i < MAX_KIDS; i++)
+    int fd = open(KIDS_FILE, O_RDONLY | O_CLOEXEC);
+    if (fd >= 0 && fstat(fd, &fst) == 0 && fst.st_uid == 0 && S_ISREG(fst.st_mode)) { /* only root's record */
+        ssize_t len = read(fd, b, sizeof b - 1);
+        b[len > 0 ? len : 0] = 0;
+        for (char *s = b, *end; *s; s = end) {
+            long pid = strtol(s, &end, 10);
+            if (end == s) {
+                end = s + 1;
+                continue;
+            }
+            n = add_pid(all, n, (pid_t)pid);
+        }
+    }
+    if (fd >= 0)
+        close(fd);
+    for (int i = 0; i < NKIDS; i++)
         n = add_pid(all, n, kids[i]);
     memset(kids, 0, sizeof kids);
     for (int i = 0; i < n; i++)
@@ -201,13 +219,16 @@ static int kill_calls(void)
     }
     left = 0;
     for (int i = 0; i < n; i++)
-        if (all[i] && left < MAX_KIDS)
+        if (all[i] && left < MAX_KIDS) /* the kept slot stays free */
             kids[left++] = all[i];
     if (left) {
         kids_save();
     } else {
+        if (rec_fd >= 0)
+            close(rec_fd);
+        rec_fd = -1;
         unlink(KIDS_FILE);
-        unlink(KIDS_NEW); /* one a killed manager left half made */
+        unlink("/dev/shmem/dvfsmgr-rpi5.calls.new"); /* left by the version before (it could not be renamed) */
     }
     return left;
 }
@@ -234,10 +255,10 @@ static int fw_call(unsigned tag, int bufbytes, int reqbytes, const unsigned *val
     }
     argv[a] = NULL;
 
-    int slot = 0;
-    while (slot < MAX_KIDS && kids[slot])
+    int slot = 0, slots = safe_call ? NKIDS : MAX_KIDS;
+    while (slot < slots && kids[slot])
         slot++;
-    if (slot == MAX_KIDS) { /* a call that could not be recorded could not be ended: none is made */
+    if (slot == slots) { /* a call that could not be recorded could not be ended: none is made */
         fprintf(stderr, "dvfsmgr: %d firmware calls did not end; no more calls\n", MAX_KIDS);
         return -1;
     }
@@ -259,8 +280,8 @@ static int fw_call(unsigned tag, int bufbytes, int reqbytes, const unsigned *val
     sigemptyset(&none);
     posix_spawnattr_setsigdefault(&at, &all);
     posix_spawnattr_setsigmask(&at, &none);
-    posix_spawnattr_setflags(&at, POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK);
-    posix_spawnattr_setxflags(&at, POSIX_SPAWN_HOLD);
+    /* one call for all three: setxflags replaces the flags saved before it */
+    posix_spawnattr_setxflags(&at, POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_HOLD);
     pid_t pid;
     int rc = posix_spawn(&pid, VCMAILBOX, &fa, &at, argv, NULL);
     posix_spawn_file_actions_destroy(&fa);
@@ -271,7 +292,18 @@ static int fw_call(unsigned tag, int bufbytes, int reqbytes, const unsigned *val
         return -1;
     }
     kids[slot] = pid;
-    kids_save();
+    if (kids_save() != 0) { /* not recorded, it could not be ended by a restore: it does not run */
+        kill(pid, SIGKILL);
+        close(p[0]);
+        for (int i = 0; i < 200; i++) {
+            if (waitpid(pid, NULL, WNOHANG) == pid) {
+                kids[slot] = 0;
+                break;
+            }
+            usleep(10000);
+        }
+        return -1;
+    }
     kill(pid, SIGCONT);
     char buf[512];
     int len = 0, timed_out = 0;
@@ -488,6 +520,7 @@ static void tick(void)
     if (S.fw == DC_FW_STALLED && in.rate_hz != (long)DC_SAFE_MHZ * 1000000L) {
         fprintf(stderr, "dvfsmgr: firmware not answering, rate not known to be %d MHz: ending for the restore\n",
                 DC_SAFE_MHZ);
+        safe_call = 1;
         fw_set_rate((long)DC_SAFE_MHZ * 1000000L); /* one last try; the guardian's restore follows */
         exit(3);
     }
@@ -669,6 +702,7 @@ static int restore(int force)
         fprintf(stderr, "dvfsmgr: a manager runs: no restore (dvfsmgr.sh stop ends it and restores)\n");
         return 4;
     }
+    safe_call = 1;
     int stuck = kill_calls();
     if (stuck) /* a set still in the driver could land after ours: set anyway, but not confirmed, so that the
                 * guardian sets again every 5 s until none is left */
@@ -761,6 +795,7 @@ int main(int argc, char **argv)
         sigaction(SIGHUP, &sa, NULL);
     sigaction(SIGQUIT, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
+    signal(SIGCHLD, SIG_DFL); /* an ignored SIGCHLD would reap the calls before their waitpid */
     dc_init(&S, mhz, n);
     S.off_mc = off_c * 1000;
     S.on_mc = on_c * 1000;
@@ -838,6 +873,7 @@ int main(int argc, char **argv)
             break;
     }
     /* The end: this manager's calls in flight ended, then 1500 MHz, tried three times and read back. */
+    safe_call = 1;
     int stuck = kill_calls();
     for (int i = 0; i < 3; i++) {
         unsigned v;
