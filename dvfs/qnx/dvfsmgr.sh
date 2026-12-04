@@ -7,7 +7,7 @@
 #   dvfsmgr.sh restore                   set the ARM clock to 1500 MHz through the firmware now (no manager running)
 #   dvfsmgr.sh status                    the processes and /dev/dvfs_ext
 #
-# The guardian (this script's `guard`, at priority 21 FIFO, immune to hangup and SIGTERM) starts the manager, waits
+# The guardian (this script's `guard`, at priority 65 FIFO, above the manager's 64, immune to hangup and SIGTERM) starts the manager, waits
 # for it and restores after any end of it (a crash, a kill -9, the manager ending itself because the firmware stopped
 # answering). The restore is `dvfsmgr-rpi5 -r`: it ends the manager's firmware calls still running, sets 1500 MHz and
 # reads it back twice, each call with a time limit. The guardian tries again every 5 s, 120 times, or until a new
@@ -43,7 +43,7 @@ start)
         echo "dvfsmgr.sh: already running (or its guardian is still restoring)"
         exit 1
     fi
-    on -p 21f sh "$D/dvfsmgr.sh" guard "$@" >>$LOG 2>&1 </dev/null &
+    on -p 65f sh "$D/dvfsmgr.sh" guard "$@" >>$LOG 2>&1 </dev/null &
     waitfor /dev/dvfs_ext 5 && echo "dvfsmgr.sh: started" || { echo "dvfsmgr.sh: /dev/dvfs did not appear (see $LOG)"; exit 1; }
     ;;
 guard)

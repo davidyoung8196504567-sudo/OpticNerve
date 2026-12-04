@@ -11,10 +11,10 @@ Sets the Raspberry Pi 5's ARM clock under QNX 8.0 among a table of levels, and s
 
 ## Behaviour
 
-- **Levels.** `-l 2400,1500` (MHz, highest first; level 0 is the highest; up to five; at most 2400, and the lowest at
-  most 1500, the rate every fallback and every end uses). Default: 2400 and 1500.
-- **Priority.** The manager runs FIFO at `-p` (default 20), above applications, so that load cannot starve the
-  temperature cap.
+- **Levels.** `-l 2400,1500` (MHz, highest first; level 0 is the highest; up to five; at most 2400, and the lowest
+  exactly 1500, the rate every fallback and every end uses). Default: 2400 and 1500.
+- **Priority.** The manager runs FIFO at `-p` (default 64, the first privileged priority), above every unprivileged
+  thread, so that load cannot starve the temperature cap. `dvfsmgr.sh`'s guardian runs at 65, above the manager.
 - **Auto** (the default mode): the busiest CPU above 80 % goes to the highest level allowed; below 30 % for 2 s
   goes one level down. With no load input, Auto holds the lowest level.
 - **A fixed level** is QNX's semi-automatic mode: `DVFS_DEVCTL_SET_MODE` with `DVFS_MODE_SEMI`, then

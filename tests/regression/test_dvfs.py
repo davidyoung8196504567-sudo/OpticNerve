@@ -117,6 +117,14 @@ def test_dvfs_core_test(dvfs):
     assert rc == 0 and out.strip().startswith("PASS"), out[-1500:]
 
 
+def test_priorities(dvfs):
+    """DP: the manager runs FIFO at 64, the first privileged priority, and its guardian at 65, above it (E-02)."""
+    rc, mgr = ssh("rs pidin -p $(cat /dev/shmem/dvfsmgr-rpi5.pid) -f p")
+    rc2, guard = ssh("rs pidin -p $(cat /dev/shmem/dvfsmgr-guard.pid) -f p")
+    assert rc == 0 and mgr.split()[1:] == ["64f"], mgr
+    assert rc2 == 0 and guard.split()[1:] == ["65f"], guard
+
+
 def test_status_texts_agree(dvfs):
     """DM01: /dev/dvfs, /dev/dvfs_ext and GETSTATUS give the same mode, level, rate and voltage."""
     rc, out = ssh(f"cd {dvfs} && ./dvfs_hold -read ext && echo === && ./dvfs_hold -read && echo === && "

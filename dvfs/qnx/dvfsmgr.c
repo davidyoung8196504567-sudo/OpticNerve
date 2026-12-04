@@ -6,8 +6,9 @@
  *                        1500 MHz and reads it back twice, 1 s apart; exit status 0 only when both read 1500 MHz
  *
  * Runs as root (it reads the CPU idle times of process 1 and attaches under /dev). The firmware is reached through
- * /system/bin/vcmailbox, one child per transaction with a 1 s limit. It runs FIFO at -p (default 20), above
- * applications, so that heavy load cannot starve the temperature cap. At its end, by SIGTERM, SIGINT, SIGHUP or SIGQUIT,
+ * /system/bin/vcmailbox, one child per transaction with a 1 s limit. It runs FIFO at -p (default 64, the first
+ * privileged priority), above every unprivileged thread, so that no load at priority 63 or below can starve the
+ * temperature cap. At its end, by SIGTERM, SIGINT, SIGHUP or SIGQUIT,
  * it sets 1500 MHz; so does dvfsmgr.sh after any end. With the firmware stalled (three failed calls in a row) and the
  * rate not known to be 1500 MHz, it ends itself, so that dvfsmgr.sh's restore runs. */
 #include <devctl.h>
@@ -57,6 +58,7 @@ _Static_assert((unsigned)DVFS_DEVCTL_SET_MIN == 0x800C0600u && (unsigned)DVFS_DE
 #define CLK_ARM 3
 #define VOLT_CORE 1
 #define TICK_CODE (_PULSE_CODE_MINAVAIL + 1)
+#define STOP_CODE (_PULSE_CODE_MINAVAIL + 2)
 
 struct dvfs_ocb {
     iofunc_ocb_t hdr;
@@ -71,6 +73,7 @@ static iofunc_attr_t attr_dvfs, attr_ext;
 static int next_id = 1;
 static int verbose;
 static volatile sig_atomic_t stopping;
+static int stop_coid = -1; /* the signal handler's pulse wakes the receive, so that a signal is not left waiting */
 
 /* The firmware calls in flight or abandoned, by process ID, also in KIDS_FILE: a set that lands late would undo a
  * restore, so the restore (-r, and the manager's own end) kills them first. */
@@ -211,6 +214,8 @@ static int fw_call(unsigned tag, int bufbytes, int reqbytes, const unsigned *val
             break;
         }
         ssize_t r = read(p[0], buf + len, sizeof buf - 1 - (size_t)len);
+        if (r < 0 && errno == EINTR)
+            continue;
         if (r <= 0)
             break;
         len += (int)r;
@@ -554,15 +559,24 @@ static int on_tick(message_context_t *ctp, int code, unsigned flags, void *handl
     return 0;
 }
 
+static int on_stop(message_context_t *ctp, int code, unsigned flags, void *handle)
+{
+    (void)ctp, (void)code, (void)flags, (void)handle;
+    return 0; /* the loop sees stopping */
+}
+
 static void on_signal(int sig)
 {
     (void)sig;
     stopping = 1;
+    /* a signal that lands after the loop's check but before the receive blocks would wait for the next tick */
+    if (stop_coid != -1)
+        MsgSendPulse(stop_coid, -1, STOP_CODE, 0);
 }
 
 int main(int argc, char **argv)
 {
-    int mhz[DC_MAX_LEVELS] = {2400, 1500}, n = 2, off_c = 70, on_c = 65, prio = 20, c;
+    int mhz[DC_MAX_LEVELS] = {2400, 1500}, n = 2, off_c = 70, on_c = 65, prio = 64, c;
     if (argc == 2 && !strcmp(argv[1], "-r"))
         return restore();
     while ((c = getopt(argc, argv, "l:t:p:v")) != -1) {
@@ -583,8 +597,8 @@ int main(int argc, char **argv)
             break;
         case 'p':
             prio = atoi(optarg);
-            if (prio < 11 || prio > 60) {
-                fprintf(stderr, "dvfsmgr: -p wants a priority from 11 to 60\n");
+            if (prio < 11 || prio > 64) {
+                fprintf(stderr, "dvfsmgr: -p wants a priority from 11 to 64 (dvfsmgr.sh's guardian runs at 65)\n");
                 return 2;
             }
             break;
@@ -592,7 +606,7 @@ int main(int argc, char **argv)
             verbose++;
             break;
         default:
-            fprintf(stderr, "usage: dvfsmgr-rpi5 [-l 2400,1500] [-t 70,65] [-p 20] [-v] | -r\n");
+            fprintf(stderr, "usage: dvfsmgr-rpi5 [-l 2400,1500] [-t 70,65] [-p 64] [-v] | -r\n");
             return 2;
         }
     }
@@ -639,19 +653,20 @@ int main(int argc, char **argv)
         perror("dvfsmgr: resmgr_attach");
         return 1;
     }
-    if (pulse_attach(dpp, 0, TICK_CODE, on_tick, NULL) == -1) {
+    if (pulse_attach(dpp, 0, TICK_CODE, on_tick, NULL) == -1 || pulse_attach(dpp, 0, STOP_CODE, on_stop, NULL) == -1) {
         perror("dvfsmgr: pulse_attach");
         return 1;
     }
     int coid = message_connect(dpp, MSG_FLAG_SIDE_CHANNEL);
     struct sigevent ev;
-    SIGEV_PULSE_INIT(&ev, coid, 63, TICK_CODE, 0); /* queued ahead of any client's request */
+    SIGEV_PULSE_INIT(&ev, coid, prio, TICK_CODE, 0); /* at 64, queued ahead of any unprivileged client's request */
     timer_t tid;
     struct itimerspec its = {.it_value = {0, 100000000}, .it_interval = {1, 0}};
     if (coid == -1 || timer_create(CLOCK_MONOTONIC, &ev, &tid) == -1 || timer_settime(tid, 0, &its, NULL) == -1) {
         perror("dvfsmgr: timer");
         return 1;
     }
+    stop_coid = coid;
     struct sigaction sa = {0};
     sa.sa_handler = on_signal;
     sigaction(SIGTERM, &sa, NULL);
