@@ -59,16 +59,19 @@ guard)
     mgr=$!
     echo $mgr >$MGR_PID
     last=x
-    same=0
+    seen=$SECONDS # when the beat last changed, in the shell's seconds
     hung=
     while kill -0 $mgr 2>/dev/null; do
         sleep 2
-        b=$(cat $BEAT 2>/dev/null)
-        if [ "$b" = "$last" ]; then same=$((same + 2)); else same=0; last=$b; fi
-        if [ $same -ge 25 ]; then
+        b=
+        read -r b <$BEAT 2>/dev/null
+        if [ "$b" != "$last" ]; then
+            last=$b
+            seen=$SECONDS
+        elif [ $((SECONDS - seen)) -ge 25 ]; then
+            kill -KILL $mgr # first: the log is on storage that may itself be what stalls
             hung=1
-            echo "=== manager silent for 25 s (sample ${b:-none}) $(date -u); killing it, restoring 1500 MHz"
-            kill -KILL $mgr
+            echo "=== manager silent for 25 s (sample ${b:-none}) $(date -u); killed it, restoring 1500 MHz"
             break
         fi
     done

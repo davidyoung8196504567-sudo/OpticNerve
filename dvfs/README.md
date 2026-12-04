@@ -4,10 +4,10 @@ Sets the Raspberry Pi 5's ARM clock under QNX 8.0 among a table of levels, and s
 
 | Part | Where it runs | What it does |
 |---|---|---|
-| `dvfsmgr-rpi5` | the Pi (root) | Serves QNX's DVFS requests (`<hw/dvfs_api.h>`) on `/dev/dvfs` and a key-value status on `/dev/dvfs_ext`. Samples clock, measured clock, core voltage, temperature, throttle word, fan and per-CPU load once a second; chooses a level; sets the clock through the firmware's mailbox tool (`/system/bin/vcmailbox`). |
-| `dvfsmgr.sh` | the Pi (root) | `start`, `stop`, `restore`, `status`. After any end of the manager it sets 1500 MHz and reads it back; `stop` kills a manager that does not end in 10 s. |
+| `dvfsmgr-rpi5` | the Pi (root) | Serves QNX's DVFS requests (`<hw/dvfs_api.h>`) on `/dev/dvfs` and a key-value status on `/dev/dvfs_ext`. Samples clock, measured clock, core voltage, temperature, throttle word and per-CPU load once a second; chooses a level; sets the clock through the firmware's mailbox tool (`/system/bin/vcmailbox`). |
+| `dvfsmgr.sh` | the Pi (root) | `start`, `stop`, `restore`, `status`. Its guardian sets 1500 MHz and reads it back after any end of the manager, and kills a manager whose heartbeat stops for 25 s; `stop` kills a manager that does not end in 10 s. It does not start the manager again: `start` does. |
 | `dvfs_hold` | the Pi | A client: `-read [ext]`, `-status`, `-level N`, `-min N`, and `-serve` (line commands for the host panel). |
-| `power_panel` | the Pi (Screen) | The power panel, full screen, for the monitor or a VNC viewer: clock (set and measured), core voltage, temperature, fan, mode, throttle word, CPU load and a two-minute graph; a button for Auto and one for each level. A level set here is held by the panel and ends when it closes (the X in the title bar). |
+| `power_panel` | the Pi (Screen) | The power panel, full screen, for the monitor or a VNC viewer: clock (set and measured), core voltage, temperature, fan (read from `/dev/fan` by the panel itself), mode, throttle word, CPU load and a two-minute graph; a button for Auto and one for each level. A level set here is held by the panel and ends when it closes (the X in the title bar). |
 
 ## Behaviour
 
@@ -26,6 +26,9 @@ Sets the Raspberry Pi 5's ARM clock under QNX 8.0 among a table of levels, and s
   off value is at most 75). An unknown temperature, a throttle bit set now, or three failed firmware calls in a row
   leave only the lowest level. With the firmware not answering and the rate not known to be 1500 MHz, the manager
   ends itself, so that `dvfsmgr.sh` restores the rate.
+- **Watchdog.** Each sample ends by writing its number to `/dev/shmem/dvfsmgr-rpi5.beat`. The guardian reads it every
+  2 s; unchanged for 25 s (the slowest healthy sample takes about 20 s), it kills the manager and restores 1500 MHz
+  without waiting for its end. A stall of the guardian's own storage (`/data`, for the log) is not covered.
 - **Manual mode** is refused with `ENOTSUP`. Notification pulses are not sent; both status texts carry what they
   would.
 

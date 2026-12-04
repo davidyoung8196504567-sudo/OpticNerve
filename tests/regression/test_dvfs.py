@@ -252,18 +252,28 @@ def test_thermal_cap(dvfs):
 
 def test_watchdog_after_a_stop(dvfs):
     """DM: the manager stopped (SIGSTOP: alive, but no tick and no end of its own) while the top level is held: its
-    heartbeat stops, and the guardian kills it and sets 1500 MHz within about 35 s. The manager is then started again
-    as the module had it (K-02)."""
+    heartbeat stops, and the guardian kills it 25 to 29 s later and sets 1500 MHz: still 2400 MHz at 20 s, 1500 MHz by
+    40 s. The Pi idles at 2400 MHz for about 30 s here. The manager is then started again as the module had it (K-02)."""
+    marker = f"=== test_watchdog {uuid.uuid4().hex[:8]}"
     try:
-        rc, out = ssh(f"(sleep 60) | {dvfs}/dvfs_hold -level 0 & sleep 2; vcmailbox 0x00030002 8 8 3 0; "
-                      f"rs kill -STOP $(cat /dev/shmem/dvfsmgr-rpi5.pid); echo stopped")
-        assert "0x8f0d1800" in out and "stopped" in out, f"the level was not held before the stop: {out}"
-        assert wait_for(lambda: firmware_hz() == 1500000000 and ssh("test -e /dev/dvfs")[0] != 0, 50, step=2), \
-            "the guardian did not restore 1500 MHz after the manager stopped"
-        rc, log = ssh("tail -20 /data/var/log/dvfsmgr.log")
-        assert "manager silent for 25 s" in log, log
+        ssh(f"(nohup sh -c 'sleep 60 | {dvfs}/dvfs_hold -level 0' > /dev/null 2>&1 < /dev/null &) "
+            f"> /dev/null 2>&1 < /dev/null")
+        assert wait_for(lambda: firmware_hz() == 2400000000, 5), "the level was not held before the stop"
+        rc, out = ssh(f"rs sh -c 'echo \"{marker}\" >> /data/var/log/dvfsmgr.log'; "
+                      f"rs kill -STOP $(cat /dev/shmem/dvfsmgr-rpi5.pid) && echo stopped")
+        t0 = time.monotonic()
+        assert "stopped" in out, out
+        time.sleep(max(0.0, 20 - (time.monotonic() - t0)))
+        # (not /dev/dvfs: a stopped manager cannot answer for its own path)
+        log = lambda: ssh(f"rs sed -n '/{marker}/,$p' /data/var/log/dvfsmgr.log")[1]
+        assert firmware_hz() == 2400000000 and "silent" not in log(), "the watchdog fired before 20 s"
+        assert wait_for(lambda: firmware_hz() == 1500000000 and "restored 1500 MHz" in log(),
+                        40 - (time.monotonic() - t0), step=1), "the guardian did not restore 1500 MHz by 40 s"
+        assert "manager silent for 25 s" in log(), log()
     finally:
-        ssh("slay -f dvfs_hold >/dev/null 2>&1")
+        # a watchdog that did not fire leaves the manager stopped at 2400 MHz: wake it and stop it
+        ssh("rs kill -CONT $(cat /dev/shmem/dvfsmgr-rpi5.pid) 2>/dev/null; slay -f dvfs_hold >/dev/null 2>&1; "
+            f"test -e /dev/dvfs && rs sh {dvfs}/dvfsmgr.sh stop")
         rc, out = ssh(f"i=0; while [ $i -lt 15 ]; do rs sh {dvfs}/dvfsmgr.sh start -l {','.join(map(str, LEVELS))} "
                       f"&& break; i=$((i + 1)); sleep 2; done")
         assert "started" in out, out
