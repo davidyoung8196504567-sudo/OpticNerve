@@ -532,6 +532,7 @@ def test_demo_panel_close_x(target):
 
 
 LAUNCH = "/data/opticnerve/bin/launch_panel"
+DVFS_SH = "/data/opticnerve/dvfs/bin/dvfsmgr.sh"
 LAUNCH_TILES = ["Developer Desktop", "Terminal", "Readme", "OpticNerve Demo Panel", "Power Panel", "GTK4Demo", "Gears",
                 "Maze", "Widget Factory"]
 
@@ -735,11 +736,12 @@ def tool_click(target, xy):
 @pytest.mark.watched
 def test_launch_panel(target, tmp_path):
     """ON-AG-003, LP03 (each tile opens its app as often as needed), LP06 (running apps listed, never blocking), LP07
-    (stop and the close X), LP12 (the demo panel tile): the launcher panel, driven by a test tool as an OculiX test
+    (stop and the close X), LP12 (the demo panel tile), LP13 (the power panel tile): the launcher panel, driven by a test tool as an OculiX test
     drives it. A click on the Terminal tile opens a Terminal, Alt+Tab+Del (aimed at it) closes it and the panel is in
     front again, and the next click opens it again; the same for Gears; while an app runs the panel lists it, and when
     it has closed no more; the demo panel tile opens our demo panel as qnxuser, its close X ends it, and `stop -apps`
-    ends one started from the tile; a click on a tile whose app runs starts a second one; `stop` leaves a started app
+    ends one started from the tile; the power panel tile opens the power panel as qnxuser (the DVFS manager started for
+    it if needed) and its close X ends it; a click on a tile whose app runs starts a second one; `stop` leaves a started app
     running and `stop -apps` ends it; the close X ends the panel. Moves and clicks the target's pointer and types
     (1920x1080 only)."""
     launch_panel_skips(target)
@@ -753,6 +755,10 @@ def test_launch_panel(target, tmp_path):
     def panel_in_front():
         return launch_panel_in_front(target)
 
+    def qnxuser_runs(name):
+        return name in pi_ssh("pidin -f an")[1]
+
+    started_mgr = False
     try:
         rc, out = run(panel + ["start"], timeout=60)
         assert rc == 0 and "launcher panel started" in out, out
@@ -817,6 +823,33 @@ def test_launch_panel(target, tmp_path):
                     assert rc == 0 and "launcher panel started" in out, out
                     time.sleep(2)
 
+        # LP13: the power panel tile starts the power panel as qnxuser (qnxuser's pidin lists only qnxuser's
+        # processes), with the DVFS manager running (started here when it is not, and stopped again); the launcher
+        # lists it while it runs; its close X ends it and the launcher panel is in front again
+        if "Power Panel" in where:
+            log = pi_ssh("rs cat /data/opticnerve/var/launch.log")[1].splitlines()
+            icon = [l for l in log if l.startswith("image /data/opticnerve/share/power_panel_icon.png")]
+            assert icon and "shown at" in icon[-1], f"the power panel's icon did not load: {icon[-1:]}"
+            if pi_ssh("test -e /dev/dvfs_ext")[0] != 0:
+                rc, out = pi_ssh(f"rs sh {DVFS_SH} start")
+                assert "started" in out, out
+                started_mgr = True
+            click(where["Power Panel"])
+            end = time.time() + 10
+            while not qnxuser_runs("power_panel") and time.time() < end:
+                time.sleep(0.5)
+            assert qnxuser_runs("power_panel"), "the power panel did not start as qnxuser within 10 s"
+            time.sleep(2)
+            assert not panel_in_front(), "the launcher panel is still in front of the power panel"
+            assert "started by it: Power Panel" in run(panel + ["status"])[1]
+            click((1920 - 55, 55))   # the power panel's X
+            time.sleep(2)
+            assert not qnxuser_runs("power_panel"), "the power panel's close X did not end it"
+            assert panel_in_front(), "the launcher panel is not in front after the power panel closed"
+            time.sleep(1)   # the panel looks at its apps every 0.5 s
+            assert "started by it: Power Panel" not in run(panel + ["status"])[1]
+            time.sleep(3)   # past the panel's guard against a second start within 3 s
+
         # a running tile never blocks: Gears, then (past the guard, with Alt+Tab back to the panel) Gears again
         click(where["Gears"])
         time.sleep(4)
@@ -851,6 +884,9 @@ def test_launch_panel(target, tmp_path):
     finally:
         run(panel + ["stop", "-apps"], timeout=60)
         run([SH, str(TOOLS / "demo_panel.sh"), "stop"], timeout=60)   # one from the tile, if stop -apps missed it
+        pi_ssh("slay -f power_panel >/dev/null 2>&1")   # one from the tile, if stop -apps missed it
+        if started_mgr:
+            pi_ssh(f"rs sh {DVFS_SH} stop")
 
 
 def chord_close_selected_app(target, looks_like, frames):
