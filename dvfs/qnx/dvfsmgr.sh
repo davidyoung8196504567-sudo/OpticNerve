@@ -80,12 +80,15 @@ restoring() {
         _p=$1 _u=$2
         [ $# -ge 2 ] && shift 2
         case "$1" in *procnto*) [ $_r = 2 ] && _r=1 ;; esac
-        # a candidate is looked up only when its process ID is a number of a live process not looked up before
+        # a candidate is looked up only when its process ID is a number, without the leading zero pidin never prints,
+        # of a live process not looked up before
         case "$_u $1 $2" in "0 "*dvfsmgr-rpi5" -r")
-            case "$_r $_p" in 0\ * | *\ | *\ *[!0-9]*) ;; *)
+            case "$_r $_p" in 0\ * | *\ | *\ 0* | *\ *[!0-9]*) ;; *)
                 case "$_seen" in *" $_p "*) ;; *)
-                    _seen="$_seen$_p "
-                    [ -e /proc/$_p/exefile ] && is_restore "$_p" && _r=0 ;;
+                    if [ -e /proc/$_p/exefile ]; then
+                        _seen="$_seen$_p "
+                        is_restore "$_p" && _r=0
+                    fi ;;
                 esac ;;
             esac ;;
         esac

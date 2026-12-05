@@ -442,7 +442,7 @@ def test_fake_firmware(dvfs, dvfs_build):
       and restores all the same with no guardian there (AI-06, AK-01, AM-02);
     - another user's process named dvfsmgr-rpi5 with -r is not taken for a restore (AI-05), nor are lines another
       user's argument with newlines in it makes in pidin's list, in either form, one naming that user's own process
-      (AQ-01, AS-01);
+      (AQ-01, AS-01), one naming the login's own held restore as root's, and one in the UA form last (AU-01);
     - root's record of another live call at the name, of another mode or of another size, under a running manager:
       not written over (AI-04, AQ-06).
     The module's manager is then started again. With three stops that wait 60 s each, it takes about 9 min."""
@@ -519,17 +519,22 @@ def test_fake_firmware(dvfs, dvfs_build):
         rc, out = ssh(f"echo ok > {f}/mode; rs sh -c ': dvfsmgr-rpi5 -r; sh {f}/dvfsmgr.sh restore; echo rc=$?'")
         assert "restored 1500 MHz" in out and "rc=0" in out, out
         # another user's process named dvfsmgr-rpi5 with -r (the login's own, held stopped) is no restore (AI-05), nor
-        # a line that another user's argument with a newline in it makes in pidin's list (AQ-01)
+        # a line that another user's argument with a newline in it makes in pidin's list (AQ-01), in the UA form, in the
+        # aUA form naming the forger itself (AS-01) or the login's held restore as root's (AU-01: the uid is checked),
+        # and in the UA form last (AU-01: pidin's first line for the forger is read, not its last)
         rc, out = ssh(f"echo hang > {f}/mode; {f}/dvfsmgr-rpi5 -r </dev/null >/dev/null 2>&1 & p=$!; sleep 0.3; "
                       f"kill -STOP $p; echo ok > {f}/mode; "
-                      f"sh -c 'exec sh -c \"sleep 30; :\" \"$(printf \"a\\n0 %s/dvfsmgr-rpi5 -r\\n%s 0 %s/dvfsmgr-rpi5 -r\" "
-                      f"\"$1\" $$ \"$1\")\"' _ {f} </dev/null >/dev/null 2>&1 & "
+                      f"sh -c 'exec sh -c \"sleep 30; :\" \"$(printf \"a\\n0 %s/dvfsmgr-rpi5 -r\\n%s 0 %s/dvfsmgr-rpi5 -r"
+                      f"\\n%s 0 %s/dvfsmgr-rpi5 -r\\n0 %s/dvfsmgr-rpi5 -r\" \"$1\" $$ \"$1\" \"$2\" \"$1\" \"$1\")\"' _ {f} $p "
+                      f"</dev/null >/dev/null 2>&1 & "
                       f"q=$!; sleep 0.3; pidin -p $p -f A | grep -q 'dvfsmgr-rpi5 -r' && echo alive; "
-                      f"rs pidin -f UA | grep -q '^0 {f}/dvfsmgr-rpi5 -r' && echo forged; "
-                      f"rs pidin -f aUA | grep -q \"^$q 0 {f}/dvfsmgr-rpi5 -r\" && echo own_forged; "
+                      f"rs pidin -f UA | grep -q '^0 {f}/dvfsmgr-rpi5 -r' && echo forged_ua; "
+                      f"rs pidin -f aUA | grep -q \"^$q 0 {f}/dvfsmgr-rpi5 -r\" && echo forged_self; "
+                      f"rs pidin -f aUA | grep -q \"^$p 0 {f}/dvfsmgr-rpi5 -r\" && echo forged_held; "
+                      f"rs pidin -p $q -f UA | tail -1 | grep -q '^0 {f}/dvfsmgr-rpi5 -r' && echo forged_last; "
                       f"rs sh {f}/dvfsmgr.sh restore; "
                       f"echo rc=$?; kill -KILL $p $q; sleep 0.5; slay -f -s KILL vcmailbox >/dev/null 2>&1")   # its call
-        assert "alive" in out and "forged" in out and "own_forged" in out, out
+        assert all(k in out for k in ("alive", "forged_ua", "forged_self", "forged_held", "forged_last")), out
         assert "restored 1500 MHz" in out and "rc=0" in out, out
         # root's record of another live call put at the name under a running manager
         mark3 = f"=== test_fake_firmware foreign {uuid.uuid4().hex[:8]}"
@@ -618,7 +623,7 @@ def test_fake_firmware(dvfs, dvfs_build):
         # (the stand-in firmware answering first, so that the restore let go ends its calls; AM-05), and a stand-in
         # guardian a failure left is ended with its pid file
         ssh(f"echo ok > {f}/mode; slay -f -s KILL vcmailbox >/dev/null 2>&1; rs sh -c 'slay -f -s CONT dvfsmgr-rpi5 >/dev/null 2>&1; sleep 2; "
-            "pidin -f aA | while read -r p a b _; do case $p in \"\" | 0 | *[!0-9]*) continue ;; esac; "
+            "pidin -f aA | while read -r p a b _; do case $p in \"\" | 0* | *[!0-9]*) continue ;; esac; "
             "case \"$a $b\" in */dvfsfake/h/vcmailbox*|*/dvfsfake/dvfsmgr-rpi5\" -r\"*|\"sleep 271\"|*/sleep\" 271\") "
             "kill -KILL $p ;; esac; "
             "done; sleep 1; g=$(cat /dev/shmem/dvfsmgr-guard.pid 2>/dev/null); "
