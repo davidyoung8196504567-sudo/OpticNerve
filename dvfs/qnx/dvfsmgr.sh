@@ -50,11 +50,26 @@ is_guard() {
 # /dev/dvfs that was started by hand
 running() { is_mgr "$(pid_in $MGR_PID)" || [ -e /dev/dvfs ]; }
 guarded() { is_guard "$(pid_in $GUARD_PID)"; }
-# restoring: 0 when a restore runs (root's process whose program is dvfsmgr-rpi5 and whose first argument is -r, with
-# or without -f; one a killed guardian left too; another user's process of that name does not count), 1 when none does, 2 when pidin did not answer (or its list, read
-# by the shell itself, line by line, with no other program or file, does not have procnto in it)
+# is_restore: the process is root's and its arguments start with .../dvfsmgr-rpi5 -r, by the first line pidin gives
+# for it alone (an argument with a newline in it makes more lines, but not that one); also when pidin does not answer
+is_restore() {
+    _q=$(pidin -p "$1" -f UA 2>/dev/null) || return 0
+    _o=$IFS
+    IFS="
+"
+    set -- $_q
+    IFS=$_o
+    [ $# -ge 2 ] || return 1 # only the header: gone
+    set -- $2
+    case "$1 $2 $3" in "0 "*dvfsmgr-rpi5" -r") return 0 ;; esac
+    return 1
+}
+# restoring: 0 when a restore runs (root's process whose argv[0] ends in dvfsmgr-rpi5 and whose first argument is -r,
+# with or without -f; one a killed guardian left too; another user's process does not count, nor a line another
+# user's argument makes), 1 when none does, 2 when pidin did not answer (or its list, read by the shell itself, line
+# by line, with no other program or file, does not have procnto in it)
 restoring() {
-    _a=$(pidin -f UA 2>/dev/null) || return 2 # U: the user ID, A: the arguments
+    _a=$(pidin -f aUA 2>/dev/null) || return 2 # a: the process ID, U: the user ID, A: the arguments
     _r=2 _i=$IFS
     set -f
     IFS="
@@ -62,10 +77,10 @@ restoring() {
     for _l in $_a; do
         IFS=$_i
         set -- $_l
-        _u=$1
-        [ $# -gt 0 ] && shift
+        _p=$1 _u=$2
+        [ $# -ge 2 ] && shift 2
         case "$1" in *procnto*) [ $_r = 2 ] && _r=1 ;; esac
-        case "$_u $1 $2" in "0 "*dvfsmgr-rpi5" -r") _r=0 ;; esac
+        case "$_u $1 $2" in "0 "*dvfsmgr-rpi5" -r") is_restore "$_p" && _r=0 ;; esac
         IFS="
 "
     done

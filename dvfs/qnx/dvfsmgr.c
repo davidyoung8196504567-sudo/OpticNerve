@@ -137,7 +137,8 @@ static int rec_open_existing(void)
     int foreign = st.st_uid == 0 && S_ISREG(st.st_mode) && rec_foreign(fd);
     close(fd);
     if (foreign) {
-        fprintf(stderr, "dvfsmgr: the record %s names another process's calls: not written over\n", KIDS_FILE);
+        fprintf(stderr, "dvfsmgr: the record %s names another process's calls, or could not be read: not written "
+                        "over\n", KIDS_FILE);
         errno = EBUSY;
         return -2;
     }
