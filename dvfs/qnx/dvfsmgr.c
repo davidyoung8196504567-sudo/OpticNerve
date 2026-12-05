@@ -3,8 +3,8 @@
  *
  *   dvfsmgr-rpi5 [-l 2400,1500] [-t off_c,on_c] [-p prio] [-v]
  *   dvfsmgr-rpi5 -r [-f] the restore: ends this manager's firmware calls still running (abandoned or orphaned), sets
- *                        1500 MHz and reads it back twice, 1 s apart; exit status 0 only when both read 1500 MHz and
- *                        no recorded call is left. It refuses while a manager runs, unless -f (dvfsmgr.sh's guardian,
+ *                        1500 MHz and reads it back twice, 1 s apart; exit status 0 only when both read 1500 MHz,
+ *                        the record of calls could be read and no recorded call is left. It refuses while a manager runs, unless -f (dvfsmgr.sh's guardian,
  *                        after it has killed the manager)
  *
  * Runs as root (it reads the CPU idle times of process 1 and attaches under /dev). The firmware is reached through
@@ -100,8 +100,9 @@ static int safe_call; /* set while the 1500 MHz set and its reading are made: th
  * only root can read or write, and writes it in place; it makes it anew (O_EXCL after the unlink: /dev/shmem has no
  * symbolic links, and its sticky bit keeps other users from removing or replacing root's
  * files) only when no file is there or the one there is not such a file, so that a record that cannot be opened or
- * written is kept. Before each write the open file is checked to be the one at the name still. It is removed when no
- * call is left. */
+ * written is kept. Before each write the open file is checked to be the one at the name still. A file there that
+ * this process has not read (kill_calls keeps the one it read open) is written over only when it names no live call
+ * but this process's own. It is removed when no call is left. */
 #define REC_LINE 11
 static int rec_fd = -1;
 static int rec_dirty;  /* the last write failed: written again each tick until it is not */
@@ -114,8 +115,13 @@ static int rec_open_existing(void)
 {
     int fd = open(KIDS_FILE, O_RDWR | O_CLOEXEC);
     struct stat st;
-    if (fd < 0)
-        return errno == ENOENT ? -1 : -2;
+    if (fd < 0) {
+        int e = errno;
+        if (e == ENOENT || (lstat(KIDS_FILE, &st) == 0 && !(st.st_uid == 0 && S_ISREG(st.st_mode))))
+            return -1; /* nothing there, or not root's file: replaced */
+        errno = e;
+        return -2;
+    }
     if (fstat(fd, &st) != 0) {
         int e = errno;
         close(fd);
@@ -126,6 +132,31 @@ static int rec_open_existing(void)
         return fd;
     close(fd);
     return -1;
+}
+
+static int is_call(pid_t pid);
+
+/* 1 when the record open at fd names a live call that is not one of this process's (or cannot be read) */
+static int rec_foreign(int fd)
+{
+    char b[REC_LINE * NKIDS + 1];
+    ssize_t len = pread(fd, b, sizeof b - 1, 0);
+    if (len < 0)
+        return 1;
+    b[len] = 0;
+    for (char *s = b, *end; *s; s = end) {
+        long pid = strtol(s, &end, 10);
+        if (end == s) {
+            end = s + 1;
+            continue;
+        }
+        int ours = 0;
+        for (int i = 0; i < NKIDS; i++)
+            ours |= kids[i] == (pid_t)pid;
+        if (pid > 0 && !ours && is_call((pid_t)pid))
+            return 1;
+    }
+    return 0;
 }
 
 static int kids_save(void)
@@ -153,6 +184,14 @@ static int kids_save(void)
             rec_fd = rec_open_existing();
             if (rec_fd == -2) { /* not known to be replaceable: kept */
                 rec_fd = -1;
+                break;
+            }
+            if (rec_fd >= 0 && rec_foreign(rec_fd)) { /* another process's record, not read here: kept */
+                close(rec_fd);
+                rec_fd = -1;
+                fprintf(stderr, "dvfsmgr: the record %s names another process's calls: not written over\n",
+                        KIDS_FILE);
+                errno = EBUSY;
                 break;
             }
         }
@@ -246,10 +285,17 @@ static int kill_calls(void)
     int n = 0;
     char b[REC_LINE * NKIDS + 1];
     struct stat fst;
-    int fd = open(KIDS_FILE, O_RDONLY | O_CLOEXEC);
-    /* a record there that cannot be read (anything but ENOENT) may name a call still running: then nothing is
-     * written over it or removed, and the result is not 0, so that no restore is confirmed */
-    rec_unread = fd < 0 && errno != ENOENT;
+    int fd = open(KIDS_FILE, O_RDWR | O_CLOEXEC);
+    /* root's record there that cannot be read may name a call still running: then nothing is written over it or
+     * removed, and the result is not 0, so that no restore is confirmed. Anything else there is removed below. */
+    rec_unread = 0;
+    if (fd < 0 && errno != ENOENT) {
+        struct stat l;
+        if (lstat(KIDS_FILE, &l) == 0)
+            rec_unread = l.st_uid == 0 && S_ISREG(l.st_mode);
+        else
+            rec_unread = errno != ENOENT;
+    }
     if (fd >= 0 && fstat(fd, &fst) != 0)
         rec_unread = 1;
     else if (fd >= 0 && fst.st_uid == 0 && S_ISREG(fst.st_mode)) { /* only root's record */
@@ -266,7 +312,12 @@ static int kill_calls(void)
             n = add_pid(all, n, (pid_t)pid);
         }
     }
-    if (fd >= 0)
+    if (fd >= 0 && !rec_unread && !(fst.st_mode & 077) && fst.st_size == REC_LINE * NKIDS && fst.st_uid == 0 &&
+        S_ISREG(fst.st_mode)) { /* the record read here is the one written, in place: no other is taken unread */
+        if (rec_fd >= 0)
+            close(rec_fd);
+        rec_fd = fd;
+    } else if (fd >= 0)
         close(fd);
     for (int i = 0; i < NKIDS; i++)
         n = add_pid(all, n, kids[i]);
@@ -793,8 +844,10 @@ static int restore(int force)
     }
     safe_call = 1;
     int stuck = kill_calls();
-    if (stuck) /* a set still in the driver could land after ours: set anyway, but not confirmed, so that the
-                * guardian sets again until it is confirmed (every 5 s, 120 times, then every 60 s) */
+    if (stuck && rec_unread) /* its calls are not known: as below */
+        fprintf(stderr, "dvfsmgr: the record %s could not be read: restore not confirmable\n", KIDS_FILE);
+    else if (stuck) /* a set still in the driver could land after ours: set anyway, but not confirmed, so that the
+                     * guardian sets again until it is confirmed (every 5 s, 120 times, then every 60 s) */
         fprintf(stderr, "dvfsmgr: %d firmware call(s) did not end (%s): restore not confirmable\n", stuck, KIDS_FILE);
     unsigned v;
     int ok = fw_set_rate((long)DC_SAFE_MHZ * 1000000L) == 0;
@@ -972,7 +1025,8 @@ int main(int argc, char **argv)
         if (fw_set_rate((long)DC_SAFE_MHZ * 1000000L) == 0 && fw_get(TAG_GET_RATE, CLK_ARM, &v) == 0 &&
             v == (unsigned)DC_SAFE_MHZ * 1000000u) {
             if (stuck || kill_calls()) { /* a stuck set could still land: the guardian's restore keeps watch */
-                fprintf(stderr, "dvfsmgr: ended, rate %d MHz, but firmware calls did not end\n", DC_SAFE_MHZ);
+                fprintf(stderr, "dvfsmgr: ended, rate %d MHz, but %s\n", DC_SAFE_MHZ,
+                        rec_unread ? "the record of calls could not be read" : "firmware calls did not end");
                 return 1;
             }
             fprintf(stderr, "dvfsmgr: ended, rate %d MHz\n", DC_SAFE_MHZ);

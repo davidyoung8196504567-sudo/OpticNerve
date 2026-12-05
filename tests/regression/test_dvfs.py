@@ -429,7 +429,11 @@ def test_fake_firmware(dvfs, dvfs_build):
     - calls that hang from the start: three in a row stall the firmware, and with the rate not 1500 MHz (nothing could
       set it) the manager ends itself (3); the guardian's restore is not confirmed while the calls hang, start and
       restore are refused meanwhile, and the restore is confirmed once the calls answer again (E-13, G-12, K-09, S-01);
-    - a hanging call in the record, the manager killed with -9: the guardian's restore ends that call (S-03).
+    - a hanging call in the record, the manager killed with -9: the guardian's restore ends that call (S-03);
+    - a restore left running (as a killed guardian leaves it): start refuses; a shell line that only names one does
+      not count as one (AG-02, AG-05);
+    - the record replaced under a running manager by root's record of another live call: the manager does not write
+      over it, and the guardian's restore ends that call (AE-03, AG-01).
     The module's manager is then started again."""
     f = fake_dir()
     mark = f"=== test_fake_firmware {uuid.uuid4().hex[:8]}"
@@ -495,6 +499,31 @@ def test_fake_firmware(dvfs, dvfs_build):
         assert wait_for(lambda: "restored 1500 MHz" in log_since(mark2) and guardian_gone(), 30, step=2), \
             log_since(mark2)
         assert ssh(f"cat {f}/rate")[1].strip() == "1500000000"
+        # a restore left running: start refuses while it runs (its calls hang about 1 s each)
+        rc, out = ssh(f"echo hang > {f}/mode; rs sh -c '{f}/dvfsmgr-rpi5 -r >/dev/null 2>&1 & sleep 0.3; "
+                      f"sh {f}/dvfsmgr.sh start; echo rc=$?'")
+        assert "a restore (dvfsmgr-rpi5 -r) is still running" in out and "rc=1" in out, out
+        assert wait_for(lambda: procs("dvfsfake/dvfsmgr-rpi5") == 0, 15, step=1), "the restore did not end"
+        # a shell line that names a restore is not one
+        rc, out = ssh(f"echo ok > {f}/mode; rs sh -c ': dvfsmgr-rpi5 -r; sh {f}/dvfsmgr.sh restore; echo rc=$?'")
+        assert "restored 1500 MHz" in out and "rc=0" in out, out
+        # root's record of another live call put at the name under a running manager
+        mark3 = f"=== test_fake_firmware foreign {uuid.uuid4().hex[:8]}"
+        mark_log(mark3)
+        rc, out = ssh(f"mkdir {f}/h && cp {f}/vcmailbox {f}/h/ && echo hang > {f}/h/mode && "
+                      f"rs sh {f}/dvfsmgr.sh start")
+        assert "started" in out, out
+        rc, out = ssh(f"rs sh -c '{f}/h/vcmailbox 0x00030002 8 8 3 0 & p=$!; sleep 1; rm -f /dev/shmem/dvfsmgr-rpi5.calls; "
+                      f"umask 077; {{ printf \"%010d\\n\" $p; i=0; while [ $i -lt 16 ]; do printf \"%010d\\n\" 0; "
+                      f"i=$((i + 1)); done; }} > /dev/shmem/dvfsmgr-rpi5.calls; echo call=$p'")
+        m = re.search(r"call=(\d+)", out)
+        assert m, out
+        call = m.group(1)
+        assert wait_for(lambda: "names another process's calls" in log_since(mark3), 15, step=1), log_since(mark3)
+        assert wait_for(lambda: "manager ended with" in log_since(mark3), 30, step=2), log_since(mark3)
+        assert wait_for(lambda: gone(call), 30, step=2), f"the record was written over: call {call} not ended"
+        assert wait_for(lambda: "restored 1500 MHz" in log_since(mark3) and guardian_gone(), 30, step=2), \
+            log_since(mark3)
     finally:
         # a fake guardian still there after a minute is ended, and its manager before its pid file goes, before their
         # folder goes; the module's manager is started again before anything is asserted (V-11, Y-07)

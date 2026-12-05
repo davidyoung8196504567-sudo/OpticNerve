@@ -5,7 +5,7 @@ Sets the Raspberry Pi 5's ARM clock under QNX 8.0 among a table of levels, and s
 | Part | Where it runs | What it does |
 |---|---|---|
 | `dvfsmgr-rpi5` | the Pi (root) | Serves QNX's DVFS requests (`<hw/dvfs_api.h>`) on `/dev/dvfs` and a key-value status on `/dev/dvfs_ext`. Samples clock, measured clock, core voltage, temperature, throttle word and per-CPU load once a second; chooses a level; sets the clock through the firmware's mailbox tool (`/system/bin/vcmailbox`). |
-| `dvfsmgr.sh` | the Pi (root) | `start`, `stop`, `restore`, `status`. Its guardian sets 1500 MHz and reads it back after any end of the manager, and kills a manager whose heartbeat stops for over 25 s; `stop` kills a manager that does not end in 10 s. Nothing starts the manager again but `start`, which is refused while a manager runs or a guardian is still restoring. |
+| `dvfsmgr.sh` | the Pi (root) | `start`, `stop`, `restore`, `status`. Its guardian sets 1500 MHz and reads it back after any end of the manager, and kills a manager whose heartbeat stops for over 25 s; `stop` kills a manager that does not end in 10 s. Nothing starts the manager again but `start`, which is refused while a manager, a guardian or a restore (`dvfsmgr-rpi5 -r`) runs. |
 | `dvfs_hold` | the Pi | A client: `-read [ext]`, `-status`, `-level N`, `-min N`, and `-serve` (line commands for the host panel). |
 | `power_panel` | the Pi (Screen) | The power panel, full screen, for the monitor or a VNC viewer: clock (set and measured), core voltage, temperature, fan (read from `/dev/fan` by the panel itself), mode, throttle word, CPU load and a two-minute graph; a button for Auto and one for each level. A level set here is held by the panel and ends when it closes (the X in the title bar). |
 
@@ -32,8 +32,8 @@ Sets the Raspberry Pi 5's ARM clock under QNX 8.0 among a table of levels, and s
   leave only the lowest level. With the firmware not answering and the rate not known to be 1500 MHz, or with
   1500 MHz wanted and still not reached after three of its sets in a row, the manager ends itself (exit 3), so that
   `dvfsmgr.sh` restores the rate. Not covered (accepted): a user of the `mbox` group who sets the clock above
-  1500 MHz with `vcmailbox` directly, after each of the manager's sets of 1500 MHz for four samples in a row, looks
-  the same as a firmware whose sets do not take, and ends the manager that way.
+  1500 MHz with `vcmailbox` directly, and again after each of the manager's next three sets of 1500 MHz, looks the
+  same as a firmware whose sets do not take, and ends the manager that way.
 - **Watchdog.** Each sample ends by writing its number to `/dev/shmem/dvfsmgr-rpi5.beat`. The guardian reads it every
   2 s; unchanged for over 25 s (the slowest healthy gap between samples is about 23 s: six firmware calls of up to
   about 3.2 s each, and one client request before the sample; `beat_gap_max_ms` in `/dev/dvfs_ext` is the largest
@@ -45,8 +45,10 @@ Sets the Raspberry Pi 5's ARM clock under QNX 8.0 among a table of levels, and s
 - **The guardian's restore** tries every 5 s, 120 times, then every 60 s until it is confirmed. Meanwhile `start`
   and `restore` are refused, and `stop` gives up after 60 s. To end a restore that is never confirmed (a firmware
   refusing 1500 MHz, a call that does not end), kill the guardian with `kill -KILL`, its process ID being in
-  `/dev/shmem/dvfsmgr-guard.pid`; `start` and `restore` are refused while a restore it left (`dvfsmgr-rpi5 -r`)
-  still runs, and the next `start` takes over the stale file.
+  `/dev/shmem/dvfsmgr-guard.pid`; `start`, `restore` and `stop` wait for or refuse a restore it left
+  (`dvfsmgr-rpi5 -r`) while it still runs, and the next `start` takes over the stale file. A restore is not
+  confirmed, and no manager starts, either while root's record of calls (`/dev/shmem/dvfsmgr-rpi5.calls`) cannot be
+  read; once no `vcmailbox` runs, removing that file as root ends this.
 - **Manual mode** is refused with `ENOTSUP`. Notification pulses are not sent; both status texts carry what they
   would.
 

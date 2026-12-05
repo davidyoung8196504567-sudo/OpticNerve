@@ -44,8 +44,20 @@ is_guard() { [ -n "$1" ] && pidin -p "$1" -f A 2>/dev/null | grep -q "dvfsmgr.sh
 # /dev/dvfs that was started by hand
 running() { is_mgr "$(pid_in $MGR_PID)" || [ -e /dev/dvfs ]; }
 guarded() { is_guard "$(pid_in $GUARD_PID)"; }
-# a restore (dvfsmgr-rpi5 -r, with or without -f) runs, one a killed guardian left too; a pidin that fails counts as one
-restoring() { a=$(pidin -f A 2>/dev/null) || return 0; echo "$a" | grep -q "dvfsmgr-rpi5 -r"; }
+# restoring: 0 when a restore runs (a process whose program is dvfsmgr-rpi5 and whose first argument is -r, with or
+# without -f; one a killed guardian left too), 1 when none does, 2 when pidin did not answer
+restoring() {
+    a=$(pidin -f A 2>/dev/null) || return 2
+    printf '%s\n' "$a" | { while read -r p f _; do case "$p $f" in *dvfsmgr-rpi5" -r") exit 0 ;; esac; done; exit 1; }
+}
+# no_restore: exits 1, saying why, unless restoring says none runs
+no_restore() {
+    restoring
+    case $? in
+    0) echo "dvfsmgr.sh: a restore (dvfsmgr-rpi5 -r) is still running: wait for it, or end it"; exit 1 ;;
+    2) echo "dvfsmgr.sh: pidin did not answer: whether a restore runs is not known"; exit 1 ;;
+    esac
+}
 # put PID FILE: a new file, or none (noclobber, which takes only a regular file that is not there); anything there
 # but root's regular file naming a live guardian is removed first, so that a guardian's file is never taken over
 put() {
@@ -82,10 +94,11 @@ restore() {
 case "$1" in
 start)
     shift
-    if running || guarded || restoring; then
-        echo "dvfsmgr.sh: already running (or its guardian or a restore is still running)"
+    if running || guarded; then
+        echo "dvfsmgr.sh: already running (or its guardian is still restoring)"
         exit 1
     fi
+    no_restore
     on -p 65f sh "$D/dvfsmgr.sh" guard "$@" >>$LOG 2>&1 </dev/null &
     waitfor /dev/dvfs_ext 5 && echo "dvfsmgr.sh: started" || { echo "dvfsmgr.sh: /dev/dvfs did not appear (see $LOG)"; exit 1; }
     ;;
@@ -173,14 +186,18 @@ stop)
     i=0 # the guardian's restore first, so that two restores never run at once
     while guarded && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
     guarded && { echo "dvfsmgr.sh: the guardian is still restoring after 60 s (see $LOG)"; exit 1; }
+    i=0 # and a restore a killed guardian left
+    while restoring && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
+    no_restore
     restore 3 && echo "dvfsmgr.sh: stopped; $(/system/bin/vcgencmd measure_clock arm 2>/dev/null)" ||
         { echo "dvfsmgr.sh: stopped, but the rate is NOT confirmed at 1500 MHz (see $LOG)"; exit 1; }
     ;;
 restore)
-    if running || guarded || restoring; then
-        echo "dvfsmgr.sh: a manager, its guardian or a restore is running: use stop, or wait"
+    if running || guarded; then
+        echo "dvfsmgr.sh: a manager or its guardian is running: use stop"
         exit 1
     fi
+    no_restore
     restore 3 && echo "dvfsmgr.sh: restored 1500 MHz" || { echo "dvfsmgr.sh: restore FAILED (see $LOG)"; exit 1; }
     ;;
 status)
