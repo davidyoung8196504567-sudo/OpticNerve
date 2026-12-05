@@ -882,8 +882,7 @@ def test_launch_panel(target, tmp_path):
                 time.sleep(3)   # past the panel's guard against a second start within 3 s
             finally:
                 if started_mgr:   # stopped here, so the clock is not left in Auto for the rest of the test
-                    pi_ssh("slay -f power_panel >/dev/null 2>&1")
-                    rc, stop = pi_ssh(f"rs sh {DVFS_SH} stop", timeout=180)
+                    rc, stop = pi_ssh(f"slay -f power_panel >/dev/null 2>&1; rs sh {DVFS_SH} stop", timeout=180)
                     hz = pi_ssh("vcmailbox 0x00030002 8 8 3 0")[1].split()
                     assert rc == 0 and "stopped;" in stop, f"dvfsmgr.sh stop did not confirm 1500 MHz: {stop}"
                     assert len(hz) >= 7 and hz[5] == "0x00000003" and int(hz[6], 16) == 1500000000, \
