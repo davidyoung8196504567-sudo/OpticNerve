@@ -32,7 +32,7 @@
  * held, closes the one selected (the window manager's keys; shown on the panel). A viewer on a laptop keeps Alt+Tab
  * for the laptop: from a viewer, the agent's key chord stands in for them (hold Q and tap N; hold Q and N, then press
  * X; agent/core/on_core.h). The display must be at least
- * 1810x1080 (two lines of five tiles and the key boxes).
+ * 1760x1080 (two lines of five tiles and the key boxes; below 1920 wide the gaps between tiles narrow, to 18 px).
  *
  * Build (baseline SDP-BL-006): see agent/Makefile (-lscreen -limg).
  */
@@ -62,6 +62,7 @@
 #define TILE_W 330
 #define TILE_H 300
 #define TILE_GAP 40
+#define MIN_GAP 18                    /* the narrowest gap, at 1760 wide: 5 x 330 + 6 x 18 = 1758 */
 #define ICON 150                      /* an icon is scaled down to fit ICON_W x ICON */
 #define ICON_W 300                    /* wider than high: room for a wide mark; square icons stay ICON x ICON */
 #define MARK "/data/opticnerve/share/opticnerve_mark.png"
@@ -406,15 +407,21 @@ static int lit = -1;          /* the tile (or -2 the close box) pressed and unde
  * its row's header; a tile that would not fit above the key boxes is not shown (y -1). */
 static void layout(void)
 {
-	int per = (W + TILE_GAP) / (TILE_W + TILE_GAP), y = 150 + 60, start = 0;
+	/* the gaps, at the edges too, narrow on a display too narrow for TILE_GAP, so that the tiles never touch its edges */
+	int gap = (W - PER_LINE * TILE_W) / (PER_LINE + 1);
+	if (gap > TILE_GAP)
+		gap = TILE_GAP;
+	if (gap < MIN_GAP)
+		gap = MIN_GAP;
+	int per = (W + gap) / (TILE_W + gap), y = 150 + 60, start = 0;
 	if (per > PER_LINE)
 		per = PER_LINE;
 	while (start < ntiles) {
 		int n = 1;
 		while (start + n < ntiles && n < per && tiles[start + n].row == tiles[start].row)
 			n++;
-		int x = (W - (n * TILE_W + (n - 1) * TILE_GAP)) / 2;
-		for (int j = start; j < start + n; j++, x += TILE_W + TILE_GAP) {
+		int x = (W - (n * TILE_W + (n - 1) * gap)) / 2;
+		for (int j = start; j < start + n; j++, x += TILE_W + gap) {
 			tiles[j].x = x;
 			tiles[j].y = y + TILE_H <= H - KEYS_H - 10 ? y : -1;
 			if (tiles[j].y < 0)
@@ -444,7 +451,8 @@ static void blit(const uint8_t *px, int w, int h, int x0, int y0)
 
 /* The tile's name as configured: on one line at scale 6 if it fits, else on two lines broken at the first space (or
  * one line if it has none) at scale 5, or 3 (the next size the font has) when a line is still too wide, the lines
- * 10 x scale apart so the first line's descenders clear the second. */
+ * 10 x scale apart so the first line's descenders clear the second (11 x scale at scale 3, where 10 x scale leaves
+ * them touching). */
 static void draw_name(const struct tile *t)
 {
 	char a[sizeof(t->name)], b[sizeof(t->name)] = "";
@@ -459,7 +467,7 @@ static void draw_name(const struct tile *t)
 		scale = 5;
 		if (text_width(scale, a) > TILE_W - 20 || text_width(scale, b) > TILE_W - 20)
 			scale = 3;
-		step = 10 * scale;
+		step = (scale == 3 ? 11 : 10) * scale;
 	}
 	int ty = t->y + 20 + ICON + 20;
 	text(t->x + (TILE_W - text_width(scale, a)) / 2, ty, scale, a, 0xffffff);
@@ -746,8 +754,8 @@ int main(int argc, char **argv)
 	free(displays);
 	W = size[0];
 	H = size[1];
-	if (W < 1810 || H < 1080) {
-		fprintf(stderr, "launch_panel: the display is %dx%d; at least 1810x1080 is needed\n", W, H);
+	if (W < 1760 || H < 1080) {
+		fprintf(stderr, "launch_panel: the display is %dx%d; at least 1760x1080 is needed\n", W, H);
 		return 1;
 	}
 	load_icons();

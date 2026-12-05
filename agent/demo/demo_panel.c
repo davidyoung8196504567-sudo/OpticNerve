@@ -85,7 +85,7 @@ static void overlay(void)
 static void draw(void)
 {
 	char buf[64];
-	fill(0, 0, W, H, 0x1c2430);                                   /* background (test_target.py front_panel) */
+	fill(0, 0, W, H, 0x1c2430);                                   /* background: not the power panel's */
 	fill(0, 0, W, TITLE_H, 0x0a3d62);                             /* title bar */
 	text(60, 27, 8, "OpticNerve Demo Panel", 0xffffff);
 	if (close_lit)
@@ -97,7 +97,7 @@ static void draw(void)
 	}
 	text(160, 200, 8, "Count", 0x9fb3c8);
 	snprintf(buf, sizeof(buf), "%d", counter);
-	fill(160, 280, 700, 180, 0x0f1720);
+	fill(160, 280, 700, 180, 0x0f1720); /* the count box: test_target.py front_panel() tells this panel by it */
 	text(190, 330, 12, buf, 0xffd166); /* scale 12: with the old 5x7 font, OCR read larger digits wrongly */
 	text(1100, 200, 8, "Lamp", 0x9fb3c8);
 	fill(1100, 280, 180, 180, lamp_red ? 0xe63946 : 0x2a9d8f);

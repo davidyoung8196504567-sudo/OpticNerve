@@ -755,14 +755,16 @@ def test_launch_panel(target, tmp_path):
     launch_panel_skips(target)
     mgr_up = False   # LP15: a DVFS manager that runs and answers is used, and left running
     lp15_out = None   # why LP15 is left out
+    # whether or not the tile is shown: someone may be using a power panel, and the test's stop -apps and its cleanup's
+    # slay would end it (X-05); checked before the manager's status, which a run that skips need not wait for (X-02)
+    out = pi_ssh("rs pidin -f an")[1]
+    assert "procnto" in out, f"pidin did not list the target's processes: {out[-200:]}"
+    if "power_panel" in out:
+        pytest.skip("a power panel is already running on the target")
     if "OpticNerve Power Panel" in launch_tiles_expected():
-        out = pi_ssh("rs pidin -f an")[1]
-        assert "procnto" in out, f"pidin did not list the target's processes: {out[-200:]}"
         st = pi_ssh(f"rs sh {DVFS_SH} status; test -e /dev/dvfs_ext && echo dvfs_ext")[1].splitlines()
         guard = any(l.startswith("dvfsmgr.sh: guardian") for l in st)
         stale = any("has not moved" in l for l in st)
-        if "power_panel" in out:   # someone may be using it, and the test's stop -apps would end it
-            pytest.skip("a power panel is already running on the target")
         if "dvfsmgr.sh: running" in st and "dvfs_ext" in st and not stale:
             mgr_up = True
         elif not ("dvfsmgr.sh: not running" in st and "dvfs_ext" not in st and not guard):
@@ -782,8 +784,8 @@ def test_launch_panel(target, tmp_path):
         return launch_panel_in_front(target)
 
     def power_panels():
-        """The uids of the power panels running, from root's list of every process."""
-        rc, out = pi_ssh("rs pidin -f anU")
+        """The effective uids of the power panels running, from root's list of every process."""
+        rc, out = pi_ssh("rs pidin -f anW")   # W: the effective uid, last on each line
         assert rc == 0 and "procnto" in out, f"pidin did not list the target's processes: {out[-200:]}"
         return [l.split()[-1] for l in out.splitlines() if "power_panel" in l]
 
@@ -886,11 +888,17 @@ def test_launch_panel(target, tmp_path):
                 time.sleep(3)   # past the panel's guard against a second start within 3 s
             finally:
                 if started_mgr:   # stopped here, so the clock is not left in Auto for the rest of the test
-                    rc, stop = pi_ssh(f"slay -f power_panel >/dev/null 2>&1; rs sh {DVFS_SH} stop", timeout=180)
+                    try:
+                        rc, stop = pi_ssh(f"slay -f power_panel >/dev/null 2>&1; rs sh {DVFS_SH} stop", timeout=180)
+                    except subprocess.TimeoutExpired:
+                        rc, stop = None, "no answer within 180 s"
+                    # read whether or not the stop answered, and reported with it either way (U-04)
                     hz = pi_ssh("vcmailbox 0x00030002 8 8 3 0")[1].split()
-                    assert rc == 0 and "stopped;" in stop, f"dvfsmgr.sh stop did not confirm 1500 MHz: {stop}"
+                    st = pi_ssh(f"rs sh {DVFS_SH} status")[1].strip()
+                    seen = f"stop: {stop.strip()}\nclock: {hz}\nstatus: {st}"
+                    assert rc == 0 and "stopped;" in stop, f"dvfsmgr.sh stop did not confirm 1500 MHz\n{seen}"
                     assert len(hz) >= 7 and hz[5] == "0x00000003" and int(hz[6], 16) == 1500000000, \
-                        f"the clock was left at {hz}"
+                        f"the clock was not left at 1500 MHz\n{seen}"
 
         # a running tile never blocks: Gears, then (past the guard, with Alt+Tab back to the panel) Gears again
         click(where["Gears"])
@@ -926,7 +934,8 @@ def test_launch_panel(target, tmp_path):
     finally:
         run(panel + ["stop", "-apps"], timeout=60)
         run([SH, str(TOOLS / "demo_panel.sh"), "stop"], timeout=60)   # one from the tile, if stop -apps missed it
-        pi_ssh("slay -f power_panel >/dev/null 2>&1")   # one from the tile, if stop -apps missed it
+        # one from the tile, if stop -apps missed it; unconditional, as the test skips when one ran before it (X-01)
+        pi_ssh("slay -f power_panel >/dev/null 2>&1")
 
 
 def chord_close_selected_app(target, looks_like, frames):
