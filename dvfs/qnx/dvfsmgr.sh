@@ -84,6 +84,8 @@ restoring() {
         # of a live process not looked up before
         case "$_u $1 $2" in "0 "*dvfsmgr-rpi5" -r")
             case "$_r $_p" in 0\ * | *\ | *\ 0* | *\ *[!0-9]*) ;; *)
+                # _seen holds each ID with a space on both sides, so that 12 is not taken as seen when only 312 or
+                # 123 was
                 case "$_seen" in *" $_p "*) ;; *)
                     if [ -e /proc/$_p/exefile ]; then
                         _seen="$_seen$_p "
