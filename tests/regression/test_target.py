@@ -678,18 +678,21 @@ def close_selected_app(target, looks_like, frames):
 
 PANEL_TITLE = (0x62, 0x3d, 0x0a)   # B, G, R of the panels' title bar at (1500, 30): clear of both titles, the mark
                                    # at the launcher's left and the close box at the right; as the client keeps them
+POWER_BACKGROUND = (0x1a, 0x14, 0x10)   # B, G, R of the power panel's background at (30, 150); the same title bar
 DEMO_COUNT_BOX = (0x20, 0x17, 0x0f)   # B, G, R of the demo panel's count box at (165, 285); the same title bar
 
 
 def front_panel(target):
-    """Which of our panels is in front: "launcher", "demo" or None (both have the same title bar)."""
+    """Which of our panels is in front: "launcher", "demo", "power" or None (all have the same title bar)."""
     c = Client(target, [0])
     c.request(0)
     assert c.update(10), "no frame"
-    title, box = c.pixel(1500, 30), c.pixel(165, 285)
+    title, box, back = c.pixel(1500, 30), c.pixel(165, 285), c.pixel(30, 150)
     c.s.close()
     if title != PANEL_TITLE:
         return None
+    if back == POWER_BACKGROUND:
+        return "power"
     return "demo" if box == DEMO_COUNT_BOX else "launcher"
 
 
@@ -840,7 +843,7 @@ def test_launch_panel(target, tmp_path):
                 time.sleep(0.5)
             assert qnxuser_runs("power_panel"), "the power panel did not start as qnxuser within 10 s"
             time.sleep(2)
-            assert not panel_in_front(), "the launcher panel is still in front of the power panel"
+            assert front_panel(target) == "power", "the power panel is not in front"
             assert "started by it: Power Panel" in run(panel + ["status"])[1]
             click((1920 - 55, 55))   # the power panel's X
             time.sleep(2)
