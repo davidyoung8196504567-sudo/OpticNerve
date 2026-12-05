@@ -45,10 +45,18 @@ is_guard() { [ -n "$1" ] && pidin -p "$1" -f A 2>/dev/null | grep -q "dvfsmgr.sh
 running() { is_mgr "$(pid_in $MGR_PID)" || [ -e /dev/dvfs ]; }
 guarded() { is_guard "$(pid_in $GUARD_PID)"; }
 # restoring: 0 when a restore runs (a process whose program is dvfsmgr-rpi5 and whose first argument is -r, with or
-# without -f; one a killed guardian left too), 1 when none does, 2 when pidin did not answer
+# without -f; one a killed guardian left too), 1 when none does, 2 when pidin did not answer (or its list, read
+# by the shell itself from a here-document, does not have procnto in it)
 restoring() {
-    a=$(pidin -f A 2>/dev/null) || return 2
-    printf '%s\n' "$a" | { while read -r p f _; do case "$p $f" in *dvfsmgr-rpi5" -r") exit 0 ;; esac; done; exit 1; }
+    _a=$(pidin -f A 2>/dev/null) || return 2
+    _r=2
+    while read -r _p _f _x; do
+        case "$_p" in *procnto*) [ $_r = 2 ] && _r=1 ;; esac
+        case "$_p $_f" in *dvfsmgr-rpi5" -r") _r=0 ;; esac
+    done <<EOT
+$_a
+EOT
+    return $_r
 }
 # no_restore: exits 1, saying why, unless restoring says none runs
 no_restore() {
@@ -186,9 +194,13 @@ stop)
     i=0 # the guardian's restore first, so that two restores never run at once
     while guarded && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
     guarded && { echo "dvfsmgr.sh: the guardian is still restoring after 60 s (see $LOG)"; exit 1; }
-    i=0 # and a restore a killed guardian left
-    while restoring && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
-    no_restore
+    i=0 # and a restore a killed guardian left (waited for while pidin does not answer as well)
+    while [ $i -lt 60 ]; do restoring; [ $? = 1 ] && break; sleep 1; i=$((i + 1)); done
+    restoring
+    case $? in
+    0) echo "dvfsmgr.sh: a restore (dvfsmgr-rpi5 -r) is still running after 60 s: not restoring beside it"; exit 1 ;;
+    2) echo "dvfsmgr.sh: pidin did not answer: restoring all the same" ;;
+    esac
     restore 3 && echo "dvfsmgr.sh: stopped; $(/system/bin/vcgencmd measure_clock arm 2>/dev/null)" ||
         { echo "dvfsmgr.sh: stopped, but the rate is NOT confirmed at 1500 MHz (see $LOG)"; exit 1; }
     ;;

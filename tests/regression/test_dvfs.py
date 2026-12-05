@@ -433,13 +433,17 @@ def test_fake_firmware(dvfs, dvfs_build):
     - a restore left running (as a killed guardian leaves it): start refuses; a shell line that only names one does
       not count as one (AG-02, AG-05);
     - the record replaced under a running manager by root's record of another live call: the manager does not write
-      over it, and the guardian's restore ends that call (AE-03, AG-01).
+      over it, ends (3), and the guardian's restore ends that call (AE-03, AG-01);
+    - a restore left as the guardian runs it (on -p 65f ... -r -f), held stopped: restore refuses, and stop waits for
+      it and restores once it has ended (AG-02, AI-06, AI-07);
+    - a pidin whose list has no procnto in it: start refuses, as not knowing whether a restore runs (AI-01).
     The module's manager is then started again."""
     f = fake_dir()
     mark = f"=== test_fake_firmware {uuid.uuid4().hex[:8]}"
     rc, out = ssh(f"rs sh {dvfs}/dvfsmgr.sh stop && rm -rf {f} && mkdir {f} && echo ok > {f}/mode && "
                   f"echo 2400000000 > {f}/rate")
     assert rc == 0 and "stopped;" in out, out
+    hcall = None
     try:
         build = dvfs_build / "build" / "aarch64le" / "fake"
         copy_to([str(build / "dvfsmgr-rpi5"), str(build / "vcmailbox"), str(dvfs_build / "qnx" / "dvfsmgr.sh")], f)
@@ -513,18 +517,38 @@ def test_fake_firmware(dvfs, dvfs_build):
         rc, out = ssh(f"mkdir {f}/h && cp {f}/vcmailbox {f}/h/ && echo hang > {f}/h/mode && "
                       f"rs sh {f}/dvfsmgr.sh start")
         assert "started" in out, out
-        rc, out = ssh(f"rs sh -c '{f}/h/vcmailbox 0x00030002 8 8 3 0 & p=$!; sleep 1; rm -f /dev/shmem/dvfsmgr-rpi5.calls; "
-                      f"umask 077; {{ printf \"%010d\\n\" $p; i=0; while [ $i -lt 16 ]; do printf \"%010d\\n\" 0; "
-                      f"i=$((i + 1)); done; }} > /dev/shmem/dvfsmgr-rpi5.calls; echo call=$p'")
+        # the record is made first, and put at the name while the manager is held stopped (AI-02)
+        rc, out = ssh(f"rs sh -c '{f}/h/vcmailbox 0x00030002 8 8 3 0 </dev/null >/dev/null 2>&1 & p=$!; umask 077; "
+                      f"{{ printf \"%010d\\n\" $p; i=0; while [ $i -lt 16 ]; do printf \"%010d\\n\" 0; "
+                      f"i=$((i + 1)); done; }} > {f}/rec; m=$(cat /dev/shmem/dvfsmgr-rpi5.pid); sleep 1; kill -STOP $m; "
+                      f"rm -f /dev/shmem/dvfsmgr-rpi5.calls; cat {f}/rec > /dev/shmem/dvfsmgr-rpi5.calls; kill -CONT $m; "
+                      f"echo call=$p'")
         m = re.search(r"call=(\d+)", out)
         assert m, out
-        call = m.group(1)
+        call = hcall = m.group(1)
         assert wait_for(lambda: "names another process's calls" in log_since(mark3), 15, step=1), log_since(mark3)
-        assert wait_for(lambda: "manager ended with" in log_since(mark3), 30, step=2), log_since(mark3)
+        assert wait_for(lambda: "manager ended with 3" in log_since(mark3), 30, step=2), log_since(mark3)
         assert wait_for(lambda: gone(call), 30, step=2), f"the record was written over: call {call} not ended"
         assert wait_for(lambda: "restored 1500 MHz" in log_since(mark3) and guardian_gone(), 30, step=2), \
             log_since(mark3)
+        # a restore in the guardian's form, held stopped: restore refuses; stop waits for it, then restores
+        rc, out = ssh(f"echo hang > {f}/mode; rs sh -c 'on -p 65f {f}/dvfsmgr-rpi5 -r -f </dev/null >/dev/null 2>&1 & "
+                      f"sleep 0.5; slay -f -s STOP dvfsmgr-rpi5'; echo ok > {f}/mode; "
+                      f"rs sh {f}/dvfsmgr.sh restore; echo rc=$?; rm -f {f}/stop.out; "
+                      f"(rs sh {f}/dvfsmgr.sh stop > {f}/stop.out 2>&1 </dev/null &) >/dev/null 2>&1 </dev/null; "
+                      f"sleep 5; echo waited:; cat {f}/stop.out; rs slay -f -s CONT dvfsmgr-rpi5")
+        assert "a restore (dvfsmgr-rpi5 -r) is still running" in out and "rc=1" in out, out
+        assert "waited:" in out and "stopped" not in out.split("waited:")[1], f"stop did not wait: {out}"
+        assert wait_for(lambda: "stopped;" in ssh(f"cat {f}/stop.out")[1], 70, step=2), ssh(f"cat {f}/stop.out")[1]
+        assert wait_for(lambda: procs("dvfsfake/dvfsmgr-rpi5") == 0, 15, step=1), "the restore did not end"
+        # a pidin whose list has no procnto in it: whether a restore runs is not known, and start refuses
+        rc, out = ssh(f"mkdir -p {f}/np && printf '#!/bin/sh\\necho Arguments\\n' > {f}/np/pidin && "
+                      f"chmod 755 {f}/np/pidin && rs sh -c 'PATH={f}/np:$PATH sh {f}/dvfsmgr.sh start; echo rc=$?'")
+        assert "pidin did not answer" in out and "rc=1" in out, out
+        assert not ssh("test -e /dev/dvfs")[0] == 0, "a manager was started"
     finally:
+        if hcall:   # the hanging stand-in of the foreign record, if a failure left it (AI-03)
+            ssh(f"rs sh -c 'pidin -p {hcall} -f A | grep -q dvfsfake/h/vcmailbox && kill -KILL {hcall}'")
         # a fake guardian still there after a minute is ended, and its manager before its pid file goes, before their
         # folder goes; the module's manager is started again before anything is asserted (V-11, Y-07)
         ssh(f"echo ok > {f}/mode; test -e /dev/dvfs && rs sh {f}/dvfsmgr.sh stop; "
