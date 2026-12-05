@@ -750,8 +750,8 @@ def test_launch_panel(target, tmp_path):
     running and `stop -apps` ends it; the close X ends the panel. Moves and clicks the target's pointer and types
     (1920x1080 only). Where the power panel tile is shown and the DVFS manager does not run, LP15 starts the manager
     (as root, in Auto: the clock may go up to 2400 MHz) and stops it again right after, checking the clock is back at
-    1500 MHz. LP15 alone is left out, with a warning, when a power panel already runs or the manager's state is not
-    clear."""
+    1500 MHz. Skips when a power panel already runs; LP15 alone is left out, with a warning, when the manager's state
+    is not clear."""
     launch_panel_skips(target)
     mgr_up = False   # LP15: a DVFS manager that runs and answers is used, and left running
     lp15_out = None   # why LP15 is left out
@@ -761,9 +761,9 @@ def test_launch_panel(target, tmp_path):
         st = pi_ssh(f"rs sh {DVFS_SH} status; test -e /dev/dvfs_ext && echo dvfs_ext")[1].splitlines()
         guard = any(l.startswith("dvfsmgr.sh: guardian") for l in st)
         stale = any("has not moved" in l for l in st)
-        if "power_panel" in out:
-            lp15_out = "a power panel is already running on the target"
-        elif "dvfsmgr.sh: running" in st and "dvfs_ext" in st and not stale:
+        if "power_panel" in out:   # someone may be using it, and the test's stop -apps would end it
+            pytest.skip("a power panel is already running on the target")
+        if "dvfsmgr.sh: running" in st and "dvfs_ext" in st and not stale:
             mgr_up = True
         elif not ("dvfsmgr.sh: not running" in st and "dvfs_ext" not in st and not guard):
             lp15_out = f"the DVFS manager's state is not clear: {st}"
@@ -926,8 +926,7 @@ def test_launch_panel(target, tmp_path):
     finally:
         run(panel + ["stop", "-apps"], timeout=60)
         run([SH, str(TOOLS / "demo_panel.sh"), "stop"], timeout=60)   # one from the tile, if stop -apps missed it
-        if not lp15_out:   # else the power panel that runs is not the test's
-            pi_ssh("slay -f power_panel >/dev/null 2>&1")   # one from the tile, if stop -apps missed it
+        pi_ssh("slay -f power_panel >/dev/null 2>&1")   # one from the tile, if stop -apps missed it
 
 
 def chord_close_selected_app(target, looks_like, frames):
