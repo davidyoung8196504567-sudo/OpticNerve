@@ -70,7 +70,7 @@ is_restore() {
 # by line, with no other program or file, does not have procnto in it)
 restoring() {
     _a=$(pidin -f aUA 2>/dev/null) || return 2 # a: the process ID, U: the user ID, A: the arguments
-    _r=2 _i=$IFS
+    _r=2 _i=$IFS _seen=" "
     set -f
     IFS="
 "
@@ -80,7 +80,15 @@ restoring() {
         _p=$1 _u=$2
         [ $# -ge 2 ] && shift 2
         case "$1" in *procnto*) [ $_r = 2 ] && _r=1 ;; esac
-        case "$_u $1 $2" in "0 "*dvfsmgr-rpi5" -r") is_restore "$_p" && _r=0 ;; esac
+        # a candidate is looked up only when its process ID is a number of a live process not looked up before
+        case "$_u $1 $2" in "0 "*dvfsmgr-rpi5" -r")
+            case "$_r $_p" in 0\ * | *\ | *\ *[!0-9]*) ;; *)
+                case "$_seen" in *" $_p "*) ;; *)
+                    _seen="$_seen$_p "
+                    [ -e /proc/$_p/exefile ] && is_restore "$_p" && _r=0 ;;
+                esac ;;
+            esac ;;
+        esac
         IFS="
 "
     done

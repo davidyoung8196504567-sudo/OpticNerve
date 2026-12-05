@@ -200,8 +200,8 @@ static int kids_save(void)
             if (rec_fd >= 0 && rec_foreign(rec_fd)) { /* another process's record, not read here: kept */
                 close(rec_fd);
                 rec_fd = -1;
-                fprintf(stderr, "dvfsmgr: the record %s names another process's calls: not written over\n",
-                        KIDS_FILE);
+                fprintf(stderr, "dvfsmgr: the record %s names another process's calls, or could not be read: not "
+                                "written over\n", KIDS_FILE);
                 errno = EBUSY;
                 break;
             }
