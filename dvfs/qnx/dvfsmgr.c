@@ -96,18 +96,20 @@ static int safe_call; /* set while the 1500 MHz set and its reading are made: th
 
 /* The record: one line of 10 digits for each slot (0 when free), always written whole with one write() at its
  * start, which /dev/shmem serves as one message, and read with one read(): it is never seen half written, without a
- * rename. A process that writes it takes the file there when it is root's regular file of the record's size with
- * one link, and writes it in place; it makes it anew (O_EXCL after the unlink: /dev/shmem has no symbolic links, and
- * its sticky bit keeps other users from removing or replacing root's files) only when no file is there or the one
- * there is not such a file, so that a record that cannot be opened or written is kept. It is removed when no call is
- * left. */
+ * rename. A process that writes it takes the file there when it is root's regular file of the record's size that
+ * only root can read or write, and writes it in place; it makes it anew (O_EXCL after the unlink: /dev/shmem has no
+ * symbolic links, and its sticky bit keeps other users from removing or replacing root's
+ * files) only when no file is there or the one there is not such a file, so that a record that cannot be opened or
+ * written is kept. Before each write the open file is checked to be the one at the name still. It is removed when no
+ * call is left. */
 #define REC_LINE 11
 static int rec_fd = -1;
-static int rec_dirty; /* the last write failed: written again each tick until it is not */
+static int rec_dirty;  /* the last write failed: written again each tick until it is not */
+static int rec_unread; /* the record there could not be read (kill_calls): it is neither written nor removed */
 
-/* The record there, open for writing in place, when it is root's regular file of the record's size with one link;
- * -1 when no file is there or the one there is not such a file (to be made anew); -2 when it could not be told
- * (an open or fstat failing otherwise: errno), so that it is kept. */
+/* The record there, open for writing in place, when it is root's regular file of the record's size with no group or
+ * other permission; -1 when no file is there or the one there is not such a file (to be made anew); -2 when it could
+ * not be told (an open or fstat failing otherwise: errno), so that it is kept. (st_nlink is not looked at.) */
 static int rec_open_existing(void)
 {
     int fd = open(KIDS_FILE, O_RDWR | O_CLOEXEC);
@@ -120,7 +122,7 @@ static int rec_open_existing(void)
         errno = e;
         return -2;
     }
-    if (st.st_uid == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1 && st.st_size == REC_LINE * NKIDS)
+    if (st.st_uid == 0 && S_ISREG(st.st_mode) && !(st.st_mode & 077) && st.st_size == REC_LINE * NKIDS)
         return fd;
     close(fd);
     return -1;
@@ -131,7 +133,22 @@ static int kids_save(void)
     char b[REC_LINE * NKIDS + 1];
     for (int i = 0; i < NKIDS; i++)
         snprintf(b + i * REC_LINE, REC_LINE + 1, "%010d\n", kids[i]);
+    if (rec_unread) { /* the calls it may name are not known: it stays as it is */
+        errno = EIO;
+        rec_dirty = 1;
+        return -1;
+    }
     for (int t = 0; t < 4; t++) {
+        if (rec_fd >= 0) { /* still the file at the name? (it may have been removed, or another made there) */
+            struct stat o, p;
+            int gone = stat(KIDS_FILE, &p) != 0;
+            if (gone && errno != ENOENT)
+                break;
+            if (gone || fstat(rec_fd, &o) != 0 || o.st_ino != p.st_ino || o.st_dev != p.st_dev) {
+                close(rec_fd);
+                rec_fd = -1;
+            }
+        }
         if (rec_fd < 0) {
             rec_fd = rec_open_existing();
             if (rec_fd == -2) { /* not known to be replaceable: kept */
@@ -230,8 +247,15 @@ static int kill_calls(void)
     char b[REC_LINE * NKIDS + 1];
     struct stat fst;
     int fd = open(KIDS_FILE, O_RDONLY | O_CLOEXEC);
-    if (fd >= 0 && fstat(fd, &fst) == 0 && fst.st_uid == 0 && S_ISREG(fst.st_mode)) { /* only root's record */
+    /* a record there that cannot be read (anything but ENOENT) may name a call still running: then nothing is
+     * written over it or removed, and the result is not 0, so that no restore is confirmed */
+    rec_unread = fd < 0 && errno != ENOENT;
+    if (fd >= 0 && fstat(fd, &fst) != 0)
+        rec_unread = 1;
+    else if (fd >= 0 && fst.st_uid == 0 && S_ISREG(fst.st_mode)) { /* only root's record */
         ssize_t len = read(fd, b, sizeof b - 1);
+        if (len < 0)
+            rec_unread = 1;
         b[len > 0 ? len : 0] = 0;
         for (char *s = b, *end; *s; s = end) {
             long pid = strtol(s, &end, 10);
@@ -266,6 +290,10 @@ static int kill_calls(void)
     for (int i = 0; i < n; i++)
         if (all[i] && left < MAX_KIDS) /* the kept slot stays free */
             kids[left++] = all[i];
+    if (rec_unread) {
+        fprintf(stderr, "dvfsmgr: the record %s could not be read: kept\n", KIDS_FILE);
+        return left + 1;
+    }
     if (left) {
         kids_save();
     } else {
@@ -843,7 +871,7 @@ int main(int argc, char **argv)
     }
     struct sched_param sp = {.sched_priority = prio};
     int e = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
-    if (e != 0) { /* the priority is what keeps load from starving the cap: no manager without it */
+    if (e != 0) { /* the priority keeps unprivileged load from starving the manager: no manager without it */
         fprintf(stderr, "dvfsmgr: could not run at priority %d FIFO: %s\n", prio, strerror(e));
         return 2;
     }
@@ -867,8 +895,11 @@ int main(int argc, char **argv)
         fprintf(stderr, "dvfsmgr: /dev/dvfs exists: another manager is running\n");
         return 1;
     }
-    if (kill_calls())
+    if (kill_calls()) {
+        if (rec_unread) /* its calls could not be ended, nor ours recorded */
+            return 1;
         fprintf(stderr, "dvfsmgr: firmware calls of an earlier manager did not end; kept in %s\n", KIDS_FILE);
+    }
     /* the heartbeat, created anew (O_EXCL after the unlink: nothing planted is used) */
     shm_unlink(BEAT_SHM);
     int bfd = shm_open(BEAT_SHM, O_RDWR | O_CREAT | O_EXCL, 0600);

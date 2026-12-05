@@ -44,6 +44,8 @@ is_guard() { [ -n "$1" ] && pidin -p "$1" -f A 2>/dev/null | grep -q "dvfsmgr.sh
 # /dev/dvfs that was started by hand
 running() { is_mgr "$(pid_in $MGR_PID)" || [ -e /dev/dvfs ]; }
 guarded() { is_guard "$(pid_in $GUARD_PID)"; }
+# a restore (dvfsmgr-rpi5 -r, with or without -f) runs, one a killed guardian left too; a pidin that fails counts as one
+restoring() { a=$(pidin -f A 2>/dev/null) || return 0; echo "$a" | grep -q "dvfsmgr-rpi5 -r"; }
 # put PID FILE: a new file, or none (noclobber, which takes only a regular file that is not there); anything there
 # but root's regular file naming a live guardian is removed first, so that a guardian's file is never taken over
 put() {
@@ -80,8 +82,8 @@ restore() {
 case "$1" in
 start)
     shift
-    if running || guarded; then
-        echo "dvfsmgr.sh: already running (or its guardian is still restoring)"
+    if running || guarded || restoring; then
+        echo "dvfsmgr.sh: already running (or its guardian or a restore is still running)"
         exit 1
     fi
     on -p 65f sh "$D/dvfsmgr.sh" guard "$@" >>$LOG 2>&1 </dev/null &
@@ -175,8 +177,8 @@ stop)
         { echo "dvfsmgr.sh: stopped, but the rate is NOT confirmed at 1500 MHz (see $LOG)"; exit 1; }
     ;;
 restore)
-    if running || guarded; then
-        echo "dvfsmgr.sh: a manager or its guardian is running: use stop"
+    if running || guarded || restoring; then
+        echo "dvfsmgr.sh: a manager, its guardian or a restore is running: use stop, or wait"
         exit 1
     fi
     restore 3 && echo "dvfsmgr.sh: restored 1500 MHz" || { echo "dvfsmgr.sh: restore FAILED (see $LOG)"; exit 1; }

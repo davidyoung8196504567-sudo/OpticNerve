@@ -31,9 +31,9 @@ Sets the Raspberry Pi 5's ARM clock under QNX 8.0 among a table of levels, and s
   off value is at most 75). An unknown temperature, a throttle bit set now, or three failed firmware calls in a row
   leave only the lowest level. With the firmware not answering and the rate not known to be 1500 MHz, or with
   1500 MHz wanted and still not reached after three of its sets in a row, the manager ends itself (exit 3), so that
-  `dvfsmgr.sh` restores the rate. Not covered (accepted): a user of the `mbox` group who sets the clock with
-  `vcmailbox` directly while the manager wants 1500 MHz looks the same as a set that did not take, and ends the
-  manager that way.
+  `dvfsmgr.sh` restores the rate. Not covered (accepted): a user of the `mbox` group who sets the clock above
+  1500 MHz with `vcmailbox` directly, after each of the manager's sets of 1500 MHz for four samples in a row, looks
+  the same as a firmware whose sets do not take, and ends the manager that way.
 - **Watchdog.** Each sample ends by writing its number to `/dev/shmem/dvfsmgr-rpi5.beat`. The guardian reads it every
   2 s; unchanged for over 25 s (the slowest healthy gap between samples is about 23 s: six firmware calls of up to
   about 3.2 s each, and one client request before the sample; `beat_gap_max_ms` in `/dev/dvfs_ext` is the largest
@@ -45,8 +45,8 @@ Sets the Raspberry Pi 5's ARM clock under QNX 8.0 among a table of levels, and s
 - **The guardian's restore** tries every 5 s, 120 times, then every 60 s until it is confirmed. Meanwhile `start`
   and `restore` are refused, and `stop` gives up after 60 s. To end a restore that is never confirmed (a firmware
   refusing 1500 MHz, a call that does not end), kill the guardian with `kill -KILL`, its process ID being in
-  `/dev/shmem/dvfsmgr-guard.pid`, and then any restore it left running (`dvfsmgr-rpi5 -r -f` in `pidin -f A`)
-  before the next `start`, which takes over the stale file.
+  `/dev/shmem/dvfsmgr-guard.pid`; `start` and `restore` are refused while a restore it left (`dvfsmgr-rpi5 -r`)
+  still runs, and the next `start` takes over the stale file.
 - **Manual mode** is refused with `ENOTSUP`. Notification pulses are not sent; both status texts carry what they
   would.
 
