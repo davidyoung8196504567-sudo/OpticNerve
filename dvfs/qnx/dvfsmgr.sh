@@ -46,16 +46,23 @@ running() { is_mgr "$(pid_in $MGR_PID)" || [ -e /dev/dvfs ]; }
 guarded() { is_guard "$(pid_in $GUARD_PID)"; }
 # restoring: 0 when a restore runs (a process whose program is dvfsmgr-rpi5 and whose first argument is -r, with or
 # without -f; one a killed guardian left too), 1 when none does, 2 when pidin did not answer (or its list, read
-# by the shell itself from a here-document, does not have procnto in it)
+# by the shell itself, line by line, with no other program or file, does not have procnto in it)
 restoring() {
     _a=$(pidin -f A 2>/dev/null) || return 2
-    _r=2
-    while read -r _p _f _x; do
-        case "$_p" in *procnto*) [ $_r = 2 ] && _r=1 ;; esac
-        case "$_p $_f" in *dvfsmgr-rpi5" -r") _r=0 ;; esac
-    done <<EOT
-$_a
-EOT
+    _r=2 _i=$IFS
+    set -f
+    IFS="
+"
+    for _l in $_a; do
+        IFS=$_i
+        set -- $_l
+        case "$1" in *procnto*) [ $_r = 2 ] && _r=1 ;; esac
+        case "$1 $2" in *dvfsmgr-rpi5" -r") _r=0 ;; esac
+        IFS="
+"
+    done
+    IFS=$_i
+    set +f
     return $_r
 }
 # no_restore: exits 1, saying why, unless restoring says none runs
@@ -199,7 +206,13 @@ stop)
     restoring
     case $? in
     0) echo "dvfsmgr.sh: a restore (dvfsmgr-rpi5 -r) is still running after 60 s: not restoring beside it"; exit 1 ;;
-    2) echo "dvfsmgr.sh: pidin did not answer: restoring all the same" ;;
+    2) # guarded() is blind as well: a guardian whose recorded process ID still lives may be restoring
+        g=$(pid_in $GUARD_PID)
+        if [ -n "$g" ] && kill -0 "$g" 2>/dev/null; then
+            echo "dvfsmgr.sh: pidin did not answer, and a guardian may still be restoring: not restoring beside it"
+            exit 1
+        fi
+        echo "dvfsmgr.sh: pidin did not answer: restoring all the same" ;;
     esac
     restore 3 && echo "dvfsmgr.sh: stopped; $(/system/bin/vcgencmd measure_clock arm 2>/dev/null)" ||
         { echo "dvfsmgr.sh: stopped, but the rate is NOT confirmed at 1500 MHz (see $LOG)"; exit 1; }
