@@ -294,7 +294,7 @@ static void graph(int x, int y, int w, int h)
 static void draw(void)
 {
 	char v[48], sub[64];
-	fill(0, 0, W, H, 0x10141a);
+	fill(0, 0, W, H, 0x10141a); /* tests/regression/test_target.py front_panel() tells this panel by it */
 	fill(0, 0, W, TITLE_H, 0x0a3d62);
 	text(60, 27, 8, "Raspberry Pi 5 Power", 0xffffff);
 	for (int d = 0; d < 40; d++) { /* the close X */

@@ -3,7 +3,8 @@
 
     python host/tools/opticnerve_deploy.py install [BINARY]   copy the agent to /data/opticnerve/ and set its password
                                                               (and the launcher panel, launch_panel, when BINARY's
-                                                              folder has one, with the OpticNerve mark in share/)
+                                                              folder has one, with the OpticNerve mark and the power
+                                                              panel tile's icon in share/)
     python host/tools/opticnerve_deploy.py start [OPTION...]  start `opticnerve serve` as root (port 5901), with
                                                               serve's options, e.g. -logintimeout=0 (no login limit)
     python host/tools/opticnerve_deploy.py boot on [OPTION...] start the agent at boot, with serve's options as for
@@ -19,6 +20,7 @@
                                                               own mouse while a viewer that gets the arrow is connected
     python host/tools/opticnerve_deploy.py stop               stop the agent (opticnerve stop, as root)
     python host/tools/opticnerve_deploy.py undo               stop the agent, boot off, and delete /data/opticnerve/
+                                                              (but its dvfs/: the DVFS manager, installed on its own)
 
 BINARY defaults to agent/build/aarch64le/opticnerve. Everything on the target lives in one folder,
 /data/opticnerve/ (bin/, etc/, var/, share/); nothing else on the target is changed (with `boot on`: two lines in
@@ -307,14 +309,17 @@ def undo():
     out = remote(f"""
         rs slay -f opticnerve 2>/dev/null
         rs slay -f launch_panel 2>/dev/null
-        rs rm -rf {DEST} {STAGE}
-        ls -d {DEST} 2>&1
+        rs rm -rf {STAGE}
+        rs sh -c 'for f in {DEST}/* {DEST}/.[!.]*; do case $f in {DEST}/dvfs) ;; *) rm -rf "$f" ;; esac; done'
+        rs rmdir {DEST} 2>/dev/null
+        ls -d {DEST} 2>&1; ls {DEST} 2>/dev/null
         test -e /dev/opticnerve && echo 'device still there' || echo 'device gone'
         echo "core dumps: $(rs ls /data/var/dumper | wc -l)"
         rs pidin -p vncserv -f an | tail -1
     """, check=False)
     print(out)
-    print(f"removed {DEST}; vncserv line above should show the image's own vncserv, unchanged")
+    print(f"removed {DEST} but its dvfs/ (the DVFS manager's own install, if there); vncserv line above should show "
+          "the image's own vncserv, unchanged")
 
 
 def main():

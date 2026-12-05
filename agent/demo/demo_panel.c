@@ -85,7 +85,7 @@ static void overlay(void)
 static void draw(void)
 {
 	char buf[64];
-	fill(0, 0, W, H, 0x1c2430);                                   /* background */
+	fill(0, 0, W, H, 0x1c2430);                                   /* background (test_target.py front_panel) */
 	fill(0, 0, W, TITLE_H, 0x0a3d62);                             /* title bar */
 	text(60, 27, 8, "OpticNerve Demo Panel", 0xffffff);
 	if (close_lit)

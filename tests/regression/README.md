@@ -65,7 +65,9 @@ target's own mouse, a test tool does not, `opticnerve mouse off` and the viewer 
 panel open, a click closes it; skips with a panel build from before the X) and `test_launch_panel` (ON-AG-003: a click
 on a launcher panel tile opens its app, Alt+Tab+Del aimed at the app closes it and the panel is in front again, and a
 second click opens it again, for Terminal and Gears; the demo panel tile opens our demo panel, which its own close X
-or `stop -apps` ends; `stop` leaves a started app running, `stop -apps` ends it; the close X ends the panel) and
+or `stop -apps` ends; the power panel tile opens our power panel, which its close X ends (when the DVFS manager does
+not run, the test starts it as root, in Auto so the clock may reach 2400 MHz, and stops it right after, checking
+1500 MHz); `stop` leaves a started app running, `stop -apps` ends it; the close X ends the panel) and
 `test_key_chord` (ON-AG-004: with a Terminal opened from the launcher panel and logged in, text with q, n and x types
 as typed, Q held with N tapped switches apps, and Q and N held with X closes the Terminal). Marked `watched`, they run only when asked for, `python -m pytest --pi --watched -m watched`,
 and skip while any client is connected. `test_switches_need_root`, `test_mouse_not_held_without_a_viewer`,

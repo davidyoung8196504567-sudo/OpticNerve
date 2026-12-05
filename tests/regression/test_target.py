@@ -533,16 +533,18 @@ def test_demo_panel_close_x(target):
 
 LAUNCH = "/data/opticnerve/bin/launch_panel"
 DVFS_SH = "/data/opticnerve/dvfs/bin/dvfsmgr.sh"
-LAUNCH_TILES = ["Developer Desktop", "Terminal", "Readme", "OpticNerve Demo Panel", "Power Panel", "GTK4Demo", "Gears",
-                "Maze", "Widget Factory"]
+LAUNCH_TILES = ["Developer Desktop", "Terminal", "Readme", "OpticNerve Demo Panel", "OpticNerve Power Panel", "GTK4Demo",
+                "Gears", "Maze", "Widget Factory"]
 
 
 def launch_tiles_expected():
     """LAUNCH_TILES, without the demo panel's or the power panel's tile where the target does not have that panel (or
-    has no sudo)."""
+    has no sudo, or for the power panel no DVFS manager)."""
     rc, _ = pi_ssh("test -x /data/home/qnxuser/demo_panel && test -x /usr/bin/sudo")
-    rp, _ = pi_ssh("test -x /data/opticnerve/dvfs/bin/power_panel && test -x /usr/bin/sudo")
-    return [t for t in LAUNCH_TILES if (rc == 0 or t != "OpticNerve Demo Panel") and (rp == 0 or t != "Power Panel")]
+    rp, _ = pi_ssh("test -x /data/opticnerve/dvfs/bin/power_panel && test -x /data/opticnerve/dvfs/bin/dvfsmgr-rpi5 && "
+                   "test -x /usr/bin/sudo")
+    return [t for t in LAUNCH_TILES
+            if (rc == 0 or t != "OpticNerve Demo Panel") and (rp == 0 or t != "OpticNerve Power Panel")]
 
 
 def launch_panel_installed():
@@ -739,15 +741,32 @@ def tool_click(target, xy):
 @pytest.mark.watched
 def test_launch_panel(target, tmp_path):
     """ON-AG-003, LP03 (each tile opens its app as often as needed), LP06 (running apps listed, never blocking), LP07
-    (stop and the close X), LP12 (the demo panel tile), LP13 (the power panel tile): the launcher panel, driven by a test tool as an OculiX test
-    drives it. A click on the Terminal tile opens a Terminal, Alt+Tab+Del (aimed at it) closes it and the panel is in
+    (stop and the close X), LP12 (the demo panel tile), LP15 (the power panel tile): the launcher panel, driven by a
+    test tool as an OculiX test drives it. A click on the Terminal tile opens a Terminal, Alt+Tab+Del (aimed at it) closes it and the panel is in
     front again, and the next click opens it again; the same for Gears; while an app runs the panel lists it, and when
     it has closed no more; the demo panel tile opens our demo panel as qnxuser, its close X ends it, and `stop -apps`
-    ends one started from the tile; the power panel tile opens the power panel as qnxuser (the DVFS manager started for
-    it if needed) and its close X ends it; a click on a tile whose app runs starts a second one; `stop` leaves a started app
+    ends one started from the tile; the power panel tile opens the power panel as qnxuser and its close X ends it; a
+    click on a tile whose app runs starts a second one; `stop` leaves a started app
     running and `stop -apps` ends it; the close X ends the panel. Moves and clicks the target's pointer and types
-    (1920x1080 only)."""
+    (1920x1080 only). Where the power panel tile is shown and the DVFS manager does not run, LP15 starts the manager
+    (as root, in Auto: the clock may go up to 2400 MHz) and stops it again right after, checking the clock is back at
+    1500 MHz. Skips when a power panel already runs or the manager's state is not clear."""
     launch_panel_skips(target)
+    mgr_up = False   # LP15: a DVFS manager that runs and answers is used, and left running
+    if "OpticNerve Power Panel" in launch_tiles_expected():
+        out = pi_ssh("rs pidin -f an")[1]
+        if "procnto" not in out:
+            pytest.skip(f"pidin did not list the target's processes: {out[-200:]}")
+        if "power_panel" in out:
+            pytest.skip("a power panel is already running on the target")
+        st = pi_ssh(f"rs sh {DVFS_SH} status; test -e /dev/dvfs_ext && echo dvfs_ext")[1].splitlines()
+        guard = any(l.startswith("dvfsmgr.sh: guardian") for l in st)
+        stale = any("has not moved" in l for l in st)
+        if "dvfsmgr.sh: running" in st and "dvfs_ext" in st and not stale:
+            mgr_up = True
+        elif not ("dvfsmgr.sh: not running" in st and "dvfs_ext" not in st and not guard):
+            pytest.skip(f"the DVFS manager's state is not clear: {st}")
+    qnxuser = pi_ssh("id -u qnxuser")[1].strip()
     panel = [SH, str(TOOLS / "launch_panel.sh")]
     apps = {"Terminal": ("usr/bin/st", lambda rgb: max(rgb) < 25),                                 # a black window
             "Gears": ("usr/bin/gles3-gears", lambda rgb: rgb[2] > 150 and rgb[2] > 2 * max(rgb[:2]))}   # mostly blue
@@ -758,10 +777,12 @@ def test_launch_panel(target, tmp_path):
     def panel_in_front():
         return launch_panel_in_front(target)
 
-    def qnxuser_runs(name):
-        return name in pi_ssh("pidin -f an")[1]
+    def power_panels():
+        """The uids of the power panels running, from root's list of every process."""
+        rc, out = pi_ssh("rs pidin -f anU")
+        assert rc == 0 and "procnto" in out, f"pidin did not list the target's processes: {out[-200:]}"
+        return [l.split()[-1] for l in out.splitlines() if "power_panel" in l]
 
-    started_mgr = False
     try:
         rc, out = run(panel + ["start"], timeout=60)
         assert rc == 0 and "launcher panel started" in out, out
@@ -826,32 +847,47 @@ def test_launch_panel(target, tmp_path):
                     assert rc == 0 and "launcher panel started" in out, out
                     time.sleep(2)
 
-        # LP13: the power panel tile starts the power panel as qnxuser (qnxuser's pidin lists only qnxuser's
-        # processes), with the DVFS manager running (started here when it is not, and stopped again); the launcher
-        # lists it while it runs; its close X ends it and the launcher panel is in front again
-        if "Power Panel" in where:
+        # LP15 (the power panel tile): the tile starts the power panel as qnxuser, with the DVFS manager running
+        # (started here when it is not, and stopped again right after); the launcher lists it while it runs; its close
+        # X ends it and the launcher panel is in front again
+        if "OpticNerve Power Panel" in where:
             log = pi_ssh("rs cat /data/opticnerve/var/launch.log")[1].splitlines()
             icon = [l for l in log if l.startswith("image /data/opticnerve/share/power_panel_icon.png")]
             assert icon and "shown at" in icon[-1], f"the power panel's icon did not load: {icon[-1:]}"
-            if pi_ssh("test -e /dev/dvfs_ext")[0] != 0:
-                rc, out = pi_ssh(f"rs sh {DVFS_SH} start")
-                assert "started" in out, out
-                started_mgr = True
-            click(where["Power Panel"])
-            end = time.time() + 10
-            while not qnxuser_runs("power_panel") and time.time() < end:
-                time.sleep(0.5)
-            assert qnxuser_runs("power_panel"), "the power panel did not start as qnxuser within 10 s"
-            time.sleep(2)
-            assert front_panel(target) == "power", "the power panel is not in front"
-            assert "started by it: Power Panel" in run(panel + ["status"])[1]
-            click((1920 - 55, 55))   # the power panel's X
-            time.sleep(2)
-            assert not qnxuser_runs("power_panel"), "the power panel's close X did not end it"
-            assert panel_in_front(), "the launcher panel is not in front after the power panel closed"
-            time.sleep(1)   # the panel looks at its apps every 0.5 s
-            assert "started by it: Power Panel" not in run(panel + ["status"])[1]
-            time.sleep(3)   # past the panel's guard against a second start within 3 s
+            started_mgr = False
+            try:
+                if not mgr_up:
+                    # counted as ours before the start: its guardian may bring the manager up after start gave up
+                    started_mgr = True
+                    rc, out = pi_ssh(f"rs sh {DVFS_SH} start")
+                    if "already running" in out:
+                        started_mgr = False
+                    assert rc == 0 and "dvfsmgr.sh: started" in out, out
+                click(where["OpticNerve Power Panel"])
+                end = time.time() + 10
+                while not power_panels() and time.time() < end:
+                    time.sleep(0.5)
+                assert power_panels() == [qnxuser], "the power panel did not start as qnxuser within 10 s"
+                time.sleep(2)
+                assert front_panel(target) == "power", "the power panel is not in front"
+                assert "started by it: OpticNerve Power Panel" in run(panel + ["status"])[1]
+                click((1920 - 55, 55))   # the power panel's X
+                end = time.time() + 10   # its end may wait on the manager
+                while power_panels() and time.time() < end:
+                    time.sleep(0.5)
+                assert not power_panels(), "the power panel's close X did not end it within 10 s"
+                assert panel_in_front(), "the launcher panel is not in front after the power panel closed"
+                time.sleep(1)   # the panel looks at its apps every 0.5 s
+                assert "started by it: OpticNerve Power Panel" not in run(panel + ["status"])[1]
+                time.sleep(3)   # past the panel's guard against a second start within 3 s
+            finally:
+                if started_mgr:   # stopped here, so the clock is not left in Auto for the rest of the test
+                    pi_ssh("slay -f power_panel >/dev/null 2>&1")
+                    rc, stop = pi_ssh(f"rs sh {DVFS_SH} stop", timeout=180)
+                    hz = pi_ssh("vcmailbox 0x00030002 8 8 3 0")[1].split()
+                    assert rc == 0 and "stopped;" in stop, f"dvfsmgr.sh stop did not confirm 1500 MHz: {stop}"
+                    assert len(hz) >= 7 and hz[5] == "0x00000003" and int(hz[6], 16) == 1500000000, \
+                        f"the clock was left at {hz}"
 
         # a running tile never blocks: Gears, then (past the guard, with Alt+Tab back to the panel) Gears again
         click(where["Gears"])
@@ -888,8 +924,6 @@ def test_launch_panel(target, tmp_path):
         run(panel + ["stop", "-apps"], timeout=60)
         run([SH, str(TOOLS / "demo_panel.sh"), "stop"], timeout=60)   # one from the tile, if stop -apps missed it
         pi_ssh("slay -f power_panel >/dev/null 2>&1")   # one from the tile, if stop -apps missed it
-        if started_mgr:
-            pi_ssh(f"rs sh {DVFS_SH} stop")
 
 
 def chord_close_selected_app(target, looks_like, frames):
