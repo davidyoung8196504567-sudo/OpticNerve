@@ -108,9 +108,13 @@ static int rec_fd = -1;
 static int rec_dirty;  /* the last write failed: written again each tick until it is not */
 static int rec_unread; /* the record there could not be read (kill_calls): it is neither written nor removed */
 
+static int rec_foreign(int fd);
+
 /* The record there, open for writing in place, when it is root's regular file of the record's size with no group or
  * other permission; -1 when no file is there or the one there is not such a file (to be made anew); -2 when it could
- * not be told (an open or fstat failing otherwise: errno), so that it is kept. (st_nlink is not looked at.) */
+ * not be told (an open or fstat failing otherwise: errno), or when it is root's regular file of another size or mode
+ * that names another process's live call (EBUSY, as kill_calls honours it), so that it is kept. (st_nlink is not
+ * looked at.) */
 static int rec_open_existing(void)
 {
     int fd = open(KIDS_FILE, O_RDWR | O_CLOEXEC);
@@ -130,7 +134,13 @@ static int rec_open_existing(void)
     }
     if (st.st_uid == 0 && S_ISREG(st.st_mode) && !(st.st_mode & 077) && st.st_size == REC_LINE * NKIDS)
         return fd;
+    int foreign = st.st_uid == 0 && S_ISREG(st.st_mode) && rec_foreign(fd);
     close(fd);
+    if (foreign) {
+        fprintf(stderr, "dvfsmgr: the record %s names another process's calls: not written over\n", KIDS_FILE);
+        errno = EBUSY;
+        return -2;
+    }
     return -1;
 }
 

@@ -50,11 +50,11 @@ is_guard() {
 # /dev/dvfs that was started by hand
 running() { is_mgr "$(pid_in $MGR_PID)" || [ -e /dev/dvfs ]; }
 guarded() { is_guard "$(pid_in $GUARD_PID)"; }
-# restoring: 0 when a restore runs (a process whose program is dvfsmgr-rpi5 and whose first argument is -r, with or
-# without -f; one a killed guardian left too), 1 when none does, 2 when pidin did not answer (or its list, read
+# restoring: 0 when a restore runs (root's process whose program is dvfsmgr-rpi5 and whose first argument is -r, with
+# or without -f; one a killed guardian left too; another user's process of that name does not count), 1 when none does, 2 when pidin did not answer (or its list, read
 # by the shell itself, line by line, with no other program or file, does not have procnto in it)
 restoring() {
-    _a=$(pidin -f A 2>/dev/null) || return 2
+    _a=$(pidin -f UA 2>/dev/null) || return 2 # U: the user ID, A: the arguments
     _r=2 _i=$IFS
     set -f
     IFS="
@@ -62,8 +62,10 @@ restoring() {
     for _l in $_a; do
         IFS=$_i
         set -- $_l
+        _u=$1
+        [ $# -gt 0 ] && shift
         case "$1" in *procnto*) [ $_r = 2 ] && _r=1 ;; esac
-        case "$1 $2" in *dvfsmgr-rpi5" -r") _r=0 ;; esac
+        case "$_u $1 $2" in "0 "*dvfsmgr-rpi5" -r") _r=0 ;; esac
         IFS="
 "
     done
@@ -206,7 +208,9 @@ stop)
     fi
     i=0 # the guardian's restore first, so that two restores never run at once
     while guarded && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
-    guarded && { echo "dvfsmgr.sh: the guardian is still restoring after 60 s (see $LOG)"; exit 1; }
+    guarded && { echo "dvfsmgr.sh: $GUARD_PID names process $(pid_in $GUARD_PID), still live after $i s: a guardian" \
+        "still restoring, or a process pidin did not answer for (see $LOG; remove the file as root if it is no" \
+        "guardian)"; exit 1; }
     i=0 # and a restore a killed guardian left (waited for while pidin does not answer as well)
     while [ $i -lt 60 ]; do restoring; [ $? = 1 ] && break; sleep 1; i=$((i + 1)); done
     restoring

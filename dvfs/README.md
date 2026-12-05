@@ -48,7 +48,9 @@ Sets the Raspberry Pi 5's ARM clock under QNX 8.0 among a table of levels, and s
   `/dev/shmem/dvfsmgr-guard.pid`; `start`, `restore` and `stop` wait for or refuse a restore it left
   (`dvfsmgr-rpi5 -r`) while it still runs, and the next `start` takes over the stale file. A restore is not
   confirmed, and no manager starts, either while root's record of calls (`/dev/shmem/dvfsmgr-rpi5.calls`) cannot be
-  read; once no `vcmailbox` runs, removing that file as root ends this.
+  read; once no `vcmailbox` runs, removing that file as root ends this. A guardian's pid file left naming a live
+  process that is no guardian (one `pidin` cannot report on) makes `start`, `restore` and `stop` refuse; once no
+  `dvfsmgr.sh guard` runs, removing `/dev/shmem/dvfsmgr-guard.pid` as root ends this.
 - **Manual mode** is refused with `ENOTSUP`. Notification pulses are not sent; both status texts carry what they
   would.
 
