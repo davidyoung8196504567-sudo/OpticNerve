@@ -436,8 +436,10 @@ def test_fake_firmware(dvfs, dvfs_build):
       over it, ends (3), and the guardian's restore ends that call (AE-03, AG-01);
     - a restore left as the guardian runs it (on -p 65f ... -r -f), held stopped: restore refuses, and stop waits for
       it and restores once it has ended (AG-02, AI-06, AI-07);
-    - a pidin whose list has no procnto in it: start refuses, as not knowing whether a restore runs (AI-01), and stop
-      waits 60 s for it, then restores all the same with no guardian there (AI-06, AK-01).
+    - a pidin whose list has no procnto in it: start refuses, as not knowing whether a restore runs (AI-01); stop
+      waits 60 s, then refuses while the guardian's pid file names a live process (AK-03, AM-03; with a pidin that
+      fails outright, that process is waited for as the guardian: AM-01), and restores all the same with no guardian
+      there (AI-06, AK-01, AM-02).
     The module's manager is then started again."""
     f = fake_dir()
     mark = f"=== test_fake_firmware {uuid.uuid4().hex[:8]}"
@@ -546,15 +548,38 @@ def test_fake_firmware(dvfs, dvfs_build):
                       f"chmod 755 {f}/np/pidin && rs sh -c 'PATH={f}/np:$PATH sh {f}/dvfsmgr.sh start; echo rc=$?'")
         assert "pidin did not answer" in out and "rc=1" in out, out
         assert not ssh("test -e /dev/dvfs")[0] == 0, "a manager was started"
-        rc, out = ssh(f"echo 2400000000 > {f}/rate; rs sh -c 'PATH={f}/np:$PATH sh {f}/dvfsmgr.sh stop; echo rc=$?'; "
-                      f"cat {f}/rate", timeout=150)
+        # the guardian's pid file naming a live process (a root sleep 271 stands for the guardian): stop refuses
+        rc, out = ssh(f"echo 2400000000 > {f}/rate; rs sh -c 'sleep 271 </dev/null >/dev/null 2>&1 & "
+                      f"echo $! > /dev/shmem/dvfsmgr-guard.pid; PATH={f}/np:$PATH sh {f}/dvfsmgr.sh stop; echo rc=$?; "
+                      f"kill -KILL $(cat /dev/shmem/dvfsmgr-guard.pid); rm -f /dev/shmem/dvfsmgr-guard.pid'; cat {f}/rate",
+                      timeout=150)
+        assert "names a live process" in out and "rc=1" in out, out
+        assert out.split()[-1] == "2400000000", f"the rate was set beside the guardian: {out}"
+        # a pidin that fails outright: the live process in the guardian's pid file is taken for the guardian (AM-01)
+        rc, out = ssh(f"mkdir -p {f}/nf && printf '#!/bin/sh\\nexit 1\\n' > {f}/nf/pidin && chmod 755 {f}/nf/pidin && "
+                      f"rs sh -c 'sleep 271 </dev/null >/dev/null 2>&1 & "
+                      f"echo $! > /dev/shmem/dvfsmgr-guard.pid; PATH={f}/nf:$PATH sh {f}/dvfsmgr.sh stop; echo rc=$?; "
+                      f"kill -KILL $(cat /dev/shmem/dvfsmgr-guard.pid); rm -f /dev/shmem/dvfsmgr-guard.pid'; cat {f}/rate",
+                      timeout=150)
+        assert "the guardian is still restoring after 60 s" in out and "rc=1" in out, out
+        assert out.split()[-1] == "2400000000", f"the rate was set beside the guardian: {out}"
+        # no guardian: stop waits 60 s for pidin, then restores all the same
+        t0 = time.monotonic()
+        rc, out = ssh(f"rs sh -c 'PATH={f}/np:$PATH sh {f}/dvfsmgr.sh stop; echo rc=$?'; cat {f}/rate", timeout=150)
+        took = time.monotonic() - t0
         assert "pidin did not answer: restoring all the same" in out and "stopped;" in out and "rc=0" in out, out
         assert out.split()[-1] == "1500000000", f"the rate was not restored: {out}"
+        assert took >= 55, f"stop did not wait for pidin: {took:.0f} s"
     finally:
         # a restore a failure left held stopped is let go and, with the foreign record's hanging stand-in, ended:
         # either would keep start refusing (AI-03, AK-02)
-        ssh("rs sh -c 'slay -f -s CONT dvfsmgr-rpi5 >/dev/null 2>&1; sleep 2; pidin -f aA | while read -r p a b _; do "
-            "case \"$a $b\" in */dvfsfake/h/vcmailbox*|*/dvfsfake/dvfsmgr-rpi5\" -r\"*) kill -KILL $p ;; esac; done'")
+        # (the stand-in firmware answering first, so that the restore let go ends its calls; AM-05), and a stand-in
+        # guardian a failure left is ended with its pid file
+        ssh(f"echo ok > {f}/mode; rs sh -c 'slay -f -s CONT dvfsmgr-rpi5 >/dev/null 2>&1; sleep 2; "
+            "pidin -f aA | while read -r p a b _; do "
+            "case \"$a $b\" in */dvfsfake/h/vcmailbox*|*/dvfsfake/dvfsmgr-rpi5\" -r\"*|\"sleep 271\") kill -KILL $p ;; esac; "
+            "done; g=$(cat /dev/shmem/dvfsmgr-guard.pid 2>/dev/null); "
+            "[ -n \"$g\" ] && ! kill -0 $g 2>/dev/null && rm -f /dev/shmem/dvfsmgr-guard.pid'")
         # a fake guardian still there after a minute is ended, and its manager before its pid file goes, before their
         # folder goes; the module's manager is started again before anything is asserted (V-11, Y-07)
         ssh(f"echo ok > {f}/mode; test -e /dev/dvfs && rs sh {f}/dvfsmgr.sh stop; "

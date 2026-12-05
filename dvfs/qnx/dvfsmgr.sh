@@ -32,14 +32,20 @@ BEAT=/dev/shmem/dvfsmgr-rpi5.beat
 # pid_in FILE: the process ID in FILE, when root wrote it
 pid_in() { [ -f "$1" ] && [ -O "$1" ] && read -r p <"$1" && [ -n "$p" ] && echo "$p"; }
 # is_mgr PID / is_guard PID: the process is there and runs that program (a process ID can be reused); is_mgr reads
-# with the shell's own read, so that it does not fail because a fork or exec did
+# with the shell's own read, so that it does not fail because a fork or exec did; is_guard, when pidin does not
+# answer, takes any live process for the guardian (kill -0), so that nothing restores beside one
 is_mgr() {
     e=
     [ -n "$1" ] && { read -r e </proc/"$1"/exefile; } 2>/dev/null
     case "$e" in *dvfsmgr-rpi5*) return 0 ;; esac
     return 1
 }
-is_guard() { [ -n "$1" ] && pidin -p "$1" -f A 2>/dev/null | grep -q "dvfsmgr.sh guard"; } # A: the arguments
+is_guard() {
+    [ -n "$1" ] || return 1
+    _g=$(pidin -p "$1" -f A 2>/dev/null) || { kill -0 "$1" 2>/dev/null; return; } # A: the arguments
+    case "$_g" in *"dvfsmgr.sh guard"*) return 0 ;; esac
+    return 1
+}
 # a manager runs: the recorded one (also when stopped or hung, when /dev/dvfs cannot be seen), or one serving
 # /dev/dvfs that was started by hand
 running() { is_mgr "$(pid_in $MGR_PID)" || [ -e /dev/dvfs ]; }
@@ -209,7 +215,8 @@ stop)
     2) # guarded() is blind as well: a guardian whose recorded process ID still lives may be restoring
         g=$(pid_in $GUARD_PID)
         if [ -n "$g" ] && kill -0 "$g" 2>/dev/null; then
-            echo "dvfsmgr.sh: pidin did not answer, and a guardian may still be restoring: not restoring beside it"
+            echo "dvfsmgr.sh: pidin did not answer, and $GUARD_PID names a live process (a guardian may still be" \
+                "restoring): not restoring beside it"
             exit 1
         fi
         echo "dvfsmgr.sh: pidin did not answer: restoring all the same" ;;
