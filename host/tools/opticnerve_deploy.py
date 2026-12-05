@@ -79,13 +79,16 @@ def install(binary):
     want = sha256(binary)
     panel = binary.parent / "launch_panel"   # the launcher panel, from the same build, when there is one
     icon = ROOT / "agent" / "demo" / "opticnerve_mark.png"   # its title bar's mark and demo panel tile's icon
-    if panel.is_file() and not icon.is_file():
-        sys.exit(f"no icon at {icon}")
+    picon = ROOT / "agent" / "demo" / "power_panel_icon.png"   # the power panel tile's icon
+    for i in (icon, picon):
+        if panel.is_file() and not i.is_file():
+            sys.exit(f"no icon at {i}")
     remote(f"mkdir -p {STAGE} && chmod 700 {STAGE}")
     copy(binary, f"{STAGE}/opticnerve")
     if panel.is_file():
         copy(panel, f"{STAGE}/launch_panel")
         copy(icon, f"{STAGE}/opticnerve_mark.png")
+        copy(picon, f"{STAGE}/power_panel_icon.png")
     PANEL = f"""rs slay -f launch_panel 2>/dev/null || true   # a running launcher panel is replaced, not copied over
         rs cp {STAGE}/launch_panel {DEST}/bin/launch_panel
         rs chown root:root {DEST}/bin/launch_panel
@@ -93,7 +96,10 @@ def install(binary):
         rs mkdir -p {DEST}/share
         rs cp {STAGE}/opticnerve_mark.png {DEST}/share/opticnerve_mark.png
         rs chown root:root {DEST}/share/opticnerve_mark.png
-        rs chmod 644 {DEST}/share/opticnerve_mark.png""" if panel.is_file() else ""
+        rs chmod 644 {DEST}/share/opticnerve_mark.png
+        rs cp {STAGE}/power_panel_icon.png {DEST}/share/power_panel_icon.png
+        rs chown root:root {DEST}/share/power_panel_icon.png
+        rs chmod 644 {DEST}/share/power_panel_icon.png""" if panel.is_file() else ""
     out = remote(f"""
         set -e
         rs mkdir -p {DEST}/bin {DEST}/etc {DEST}/var
@@ -120,13 +126,13 @@ def install(binary):
         if p_got != p_want:
             sys.exit(f"installed launch_panel differs: want {p_want}, target has {p_got!r}")
         print(f"installed {DEST}/bin/launch_panel (root, 755), SHA-256 {p_want}")
-        i_want = sha256(icon)
-        i_got = remote(f"sha256sum {DEST}/share/opticnerve_mark.png 2>/dev/null || "
-                       f"openssl dgst -sha256 -r {DEST}/share/opticnerve_mark.png")
-        i_got = i_got.split()[0] if i_got else ""
-        if i_got != i_want:
-            sys.exit(f"installed opticnerve_mark.png differs: want {i_want}, target has {i_got!r}")
-        print(f"installed {DEST}/share/opticnerve_mark.png (root, 644), SHA-256 {i_want}")
+        for i in (icon, picon):
+            i_want = sha256(i)
+            i_got = remote(f"sha256sum {DEST}/share/{i.name} 2>/dev/null || openssl dgst -sha256 -r {DEST}/share/{i.name}")
+            i_got = i_got.split()[0] if i_got else ""
+            if i_got != i_want:
+                sys.exit(f"installed {i.name} differs: want {i_want}, target has {i_got!r}")
+            print(f"installed {DEST}/share/{i.name} (root, 644), SHA-256 {i_want}")
     print(f"password file {DEST}/etc/vncpasswd (root, 600); its content is not recorded")
     print(f"undo: python host/tools/opticnerve_deploy.py undo")
 

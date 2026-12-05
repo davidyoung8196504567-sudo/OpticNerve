@@ -532,14 +532,16 @@ def test_demo_panel_close_x(target):
 
 
 LAUNCH = "/data/opticnerve/bin/launch_panel"
-LAUNCH_TILES = ["Developer Desktop", "Terminal", "Readme", "OpticNerve Demo Panel", "GTK4Demo", "Gears", "Maze",
-                "Widget Factory"]
+LAUNCH_TILES = ["Developer Desktop", "Terminal", "Readme", "OpticNerve Demo Panel", "Power Panel", "GTK4Demo", "Gears",
+                "Maze", "Widget Factory"]
 
 
 def launch_tiles_expected():
-    """LAUNCH_TILES, without the demo panel's tile where the target has no demo panel (or no sudo)."""
+    """LAUNCH_TILES, without the demo panel's or the power panel's tile where the target does not have that panel (or
+    has no sudo)."""
     rc, _ = pi_ssh("test -x /data/home/qnxuser/demo_panel && test -x /usr/bin/sudo")
-    return [t for t in LAUNCH_TILES if rc == 0 or t != "OpticNerve Demo Panel"]
+    rp, _ = pi_ssh("test -x /data/opticnerve/dvfs/bin/power_panel && test -x /usr/bin/sudo")
+    return [t for t in LAUNCH_TILES if (rc == 0 or t != "OpticNerve Demo Panel") and (rp == 0 or t != "Power Panel")]
 
 
 def launch_panel_installed():

@@ -12,12 +12,14 @@
  *
  * DIR (default /system/etc/desktop_files) holds desktop.conf, whose [Launcher] groups name a .desktop file each
  * (DesktopFileName) and its place (Row, Order). Of a .desktop file, the [Desktop Entry] group's Name, Exec and Icon are
- * used. Tiles are laid out by row and order, at most 4 to a line. Two extra tiles of ours are added when their
+ * used. Tiles are laid out by row and order, at most 5 to a line. Three extra tiles of ours are added when their
  * programs are on the target (-noextra: not): the OpticNerve demo panel (agent/demo/demo_panel.c, from
- * /data/home/qnxuser, as the user qnxuser through sudo, without its pointer marker and with no time limit) at the end
- * of row 1, and GTK4 Widget Factory at the end of row 2. The OpticNerve mark (the logo's eye and circuit traces,
- * agent/demo/opticnerve_mark.png cut from docs/brand/opticnerve-logo-transparent.png, installed with the panel in
- * /data/opticnerve/share/) is the demo panel's icon and stands at the left of the title bar.
+ * /data/home/qnxuser, as the user qnxuser through sudo, without its pointer marker and with no time limit) and the
+ * power panel (dvfs/qnx/power_panel.c, from /data/opticnerve/dvfs/bin, as qnxuser through sudo; it needs dvfsmgr-rpi5
+ * running) at the end of row 1, and GTK4 Widget Factory at the end of row 2. The OpticNerve mark (the logo's eye and
+ * circuit traces, agent/demo/opticnerve_mark.png cut from docs/brand/opticnerve-logo-transparent.png, installed with
+ * the panel in /data/opticnerve/share/) is the demo panel's icon and stands at the left of the title bar; the power
+ * panel's icon is agent/demo/power_panel_icon.png (a bolt in the style of the image's icons), installed beside it.
  *
  * Clicks act as the close X of the demo panel: a press must start on a tile, the tile is highlighted while the
  * pointer is on it with the button held, and only a release on it starts the app. An app is started with
@@ -30,7 +32,7 @@
  * held, closes the one selected (the window manager's keys; shown on the panel). A viewer on a laptop keeps Alt+Tab
  * for the laptop: from a viewer, the agent's key chord stands in for them (hold Q and tap N; hold Q and N, then press
  * X; agent/core/on_core.h). The display must be at least
- * 1760x1080 (two lines of tiles and the key boxes).
+ * 1810x1080 (two lines of five tiles and the key boxes).
  *
  * Build (baseline SDP-BL-006): see agent/Makefile (-lscreen -limg).
  */
@@ -57,13 +59,14 @@
 #define GUARD 3.0                     /* s: clicks on a tile just after it started an app are ignored */
 #define TITLE_H 110
 #define CLOSE_X (W - TITLE_H)
-#define TILE_W 400
+#define TILE_W 330
 #define TILE_H 300
 #define TILE_GAP 40
 #define ICON 150                      /* an icon is scaled down to fit ICON_W x ICON */
 #define ICON_W 300                    /* wider than high: room for a wide mark; square icons stay ICON x ICON */
 #define MARK "/data/opticnerve/share/opticnerve_mark.png"
-#define PER_LINE 4
+#define POWER_ICON "/data/opticnerve/share/power_panel_icon.png"
+#define PER_LINE 5
 #define KEYS_H 160                    /* the key boxes along the bottom */
 #define KEY_H 38                      /* a key cap */
 
@@ -103,6 +106,8 @@ static char *const APP_ENV[] = { "PATH=/proc/boot:/system/bin", "ALSA_CONFIG_PAT
 static const struct { const char *name, *exec, *icon, *program, *program2; int row; } EXTRA[] = {
 	{ "OpticNerve Demo Panel", "/usr/bin/sudo -u qnxuser /data/home/qnxuser/demo_panel -nomarker",
 	  MARK, "/data/home/qnxuser/demo_panel", "/usr/bin/sudo", 1 },
+	{ "Power Panel", "/usr/bin/sudo -u qnxuser /data/opticnerve/dvfs/bin/power_panel",
+	  POWER_ICON, "/data/opticnerve/dvfs/bin/power_panel", "/usr/bin/sudo", 1 },
 	{ "Widget Factory", "GDK_BACKEND=qnx GSK_RENDERER=cairo /usr/bin/gtk4-widget-factory",
 	  "/usr/share/icons/qnx/cube_large_coral.png", "/usr/bin/gtk4-widget-factory", NULL, 2 },
 };
@@ -437,7 +442,8 @@ static void blit(const uint8_t *px, int w, int h, int x0, int y0)
 }
 
 /* The tile's name as configured: on one line at scale 6 if it fits, else on two lines broken at the first space (or
- * one line if it has none) at scale 5, the lines 10 x scale apart so the first line's descenders clear the second. */
+ * one line if it has none) at scale 5, or 4 when a line is still too wide, the lines 10 x scale apart so the first
+ * line's descenders clear the second. */
 static void draw_name(const struct tile *t)
 {
 	char a[sizeof(t->name)], b[sizeof(t->name)] = "";
@@ -450,6 +456,8 @@ static void draw_name(const struct tile *t)
 			memcpy(b, sp + 1, strlen(sp + 1) + 1);
 		}
 		scale = 5;
+		if (text_width(scale, a) > TILE_W - 20 || text_width(scale, b) > TILE_W - 20)
+			scale = 4;
 		step = 10 * scale;
 	}
 	int ty = t->y + 20 + ICON + 20;
@@ -737,8 +745,8 @@ int main(int argc, char **argv)
 	free(displays);
 	W = size[0];
 	H = size[1];
-	if (W < 1760 || H < 1080) {
-		fprintf(stderr, "launch_panel: the display is %dx%d; at least 1760x1080 is needed\n", W, H);
+	if (W < 1810 || H < 1080) {
+		fprintf(stderr, "launch_panel: the display is %dx%d; at least 1810x1080 is needed\n", W, H);
 		return 1;
 	}
 	load_icons();
