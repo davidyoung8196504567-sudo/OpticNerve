@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -77,31 +78,40 @@ def clean_env(**extra):
 
 
 def run(args, env=None, timeout=120, cwd=ROOT, input=None):
-    """Runs ARGS and returns (exit status, stdout + stderr). Past TIMEOUT it ends ARGS and all it started, then raises
-    subprocess.TimeoutExpired: on Windows subprocess.run ends only ARGS and then waits for its pipes, which a child it
-    started (ssh) keeps open. A command it ran on the target over ssh may still run there."""
-    p = subprocess.Popen(args, env=env, cwd=cwd, stdin=subprocess.PIPE if input is not None else None,
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+    """Runs ARGS and returns (exit status, stdout + stderr). Past TIMEOUT, or on any other exception while it waits,
+    it ends ARGS and all it started, then raises: subprocess.run ends only ARGS and then waits for its pipes, which a
+    child it started (ssh) keeps open. A command it ran on the target over ssh may still run there."""
     job = None
     if os.name == "nt":   # a job holds what ARGS starts, also what Git's sh starts outside the parent chain (ssh)
         import ctypes
         k32 = ctypes.WinDLL("kernel32")
         k32.CreateJobObjectW.restype = ctypes.c_void_p
         job = k32.CreateJobObjectW(None, None)
+    try:
+        # on POSIX a session of its own, so that its process group is ARGS and all it started
+        p = subprocess.Popen(args, env=env, cwd=cwd, stdin=subprocess.PIPE if input is not None else None,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                             errors="replace", start_new_session=os.name != "nt")
+        # assigned once started (Popen cannot start it suspended); sh starts ssh only after that
         if job and not k32.AssignProcessToJobObject(ctypes.c_void_p(job), ctypes.c_void_p(int(p._handle))):
             k32.CloseHandle(ctypes.c_void_p(job))
             job = None
-    try:
-        out, err = p.communicate(input, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        if job:
-            k32.TerminateJobObject(ctypes.c_void_p(job), 1)
-        p.kill()
         try:
-            p.communicate(timeout=10)
-        except subprocess.TimeoutExpired:
-            pass
-        raise
+            out, err = p.communicate(input, timeout=timeout)
+        except BaseException:
+            if job:
+                k32.TerminateJobObject(ctypes.c_void_p(job), 1)
+            elif os.name != "nt":
+                try:
+                    os.killpg(p.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            p.kill()
+            try:
+                p.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                pass
+            raise
     finally:
         if job:
             k32.CloseHandle(ctypes.c_void_p(job))
