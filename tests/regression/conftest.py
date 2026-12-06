@@ -78,9 +78,11 @@ def clean_env(**extra):
 
 
 def run(args, env=None, timeout=120, cwd=ROOT, input=None):
-    """Runs ARGS and returns (exit status, stdout + stderr). Past TIMEOUT, or on any other exception while it waits,
-    it ends ARGS and all it started, then raises: subprocess.run ends only ARGS and then waits for its pipes, which a
-    child it started (ssh) keeps open. A command it ran on the target over ssh may still run there."""
+    """Runs ARGS and returns (exit status, stdout + stderr). Past TIMEOUT, or on any other exception while it waits
+    (pytest_configure turns SIGHUP and SIGTERM into one), it ends ARGS's process group (POSIX) or job (Windows), then
+    raises: subprocess.run ends only ARGS, and on Windows then waits for its pipes, which a child it started (ssh)
+    keeps open. What escapes: a descendant that leaves the group (setsid), all but ARGS on Windows if the job could
+    not be made, everything if pytest is ended by SIGKILL or SIGQUIT, and a command it ran on the target over ssh."""
     job = None
     if os.name == "nt":   # a job holds what ARGS starts, also what Git's sh starts outside the parent chain (ssh)
         import ctypes
@@ -173,6 +175,17 @@ def pytest_addoption(parser):
     parser.addoption("--pi", action="store_true", help="also run the target's tests (marker pi): the Pi at ON_HOST")
     parser.addoption("--watched", action="store_true",
                      help="also run the tests that move the target's pointer or type (marker watched); with --pi")
+
+
+def pytest_configure(config):
+    # run() starts its commands in a session of their own, out of reach of the signals sent to pytest's group: SIGHUP
+    # (a closed terminal or ssh session) and SIGTERM (timeout, a CI cancel) become KeyboardInterrupt, so that run()
+    # ends them first (SystemExit would count as a test's failure and the session would go on)
+    if os.name != "nt":
+        def interrupt(signum, frame):
+            raise KeyboardInterrupt(signal.Signals(signum).name)
+        for s in (signal.SIGHUP, signal.SIGTERM):
+            signal.signal(s, interrupt)
 
 
 def pytest_collection_modifyitems(config, items):
