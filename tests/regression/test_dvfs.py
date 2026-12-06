@@ -5,10 +5,11 @@ SDP and run from a folder of their own on the target.
     python -m pytest --pi --watched -m watched test_dvfs.py      the panel click test (moves the pointer)
 
 The clock is the firmware's, so each test that changes it leaves it at 1500 MHz, and the module's teardown checks
-that. Load runs at the top level for at most LOAD_S seconds, in loops that end themselves: the design allows nothing
+that. The installed manager (/data/opticnerve/dvfs/, which `opticnerve_deploy.py boot on -dvfs` starts at boot) is
+stopped for the module and started again after it. Load runs at the top level for at most LOAD_S seconds, in loops that end themselves: the design allows nothing
 longer at 2.4 GHz until the ten-minute heat test (SD6) has run. The panel is started detached ((cmd &) with every stream redirected): pi_ssh.sh's session otherwise lasts as long
-as the panel. They skip, rather than disturb, while a manager or a
-power panel of someone else's is running.
+as the panel. They skip, rather than disturb, while a power panel,
+or a manager other than the installed one, is running.
 """
 import os
 import re
@@ -28,6 +29,7 @@ pytestmark = [pytest.mark.pi, pytest.mark.slow]
 LEVELS = [2400, 2000, 1800, 1500]
 LOAD_S = 8
 LOG = "/data/var/log/dvfsmgr.log"
+INSTALLED = "/data/opticnerve/dvfs/bin"   # pidin shows it without the leading /
 MODULE_MARK = f"=== test_dvfs module {uuid.uuid4().hex[:8]}"   # the log from here on is this module's
 
 
@@ -130,9 +132,29 @@ def gone(pid):
 @pytest.fixture(scope="module")
 def dvfs(target, dvfs_build):
     """The four programs in a folder of their own on the target, the manager running with four levels; afterwards the
-    manager stopped, the clock checked at 1500 MHz and the folder removed."""
-    if procs("dvfsmgr-rpi5", "power_panel", "dvfsmgr.sh"):
-        pytest.skip("a DVFS manager or power panel is already running on the target")
+    manager stopped, the clock checked at 1500 MHz and the folder removed. The installed manager, if it runs, is
+    stopped first and started again at the end."""
+    if procs("power_panel"):
+        pytest.skip("a power panel is already running on the target")
+    restart = False
+    if procs("dvfsmgr-rpi5", "dvfsmgr.sh"):
+        # the installed one only, whole (the manager and its guardian); any other is someone's own and left alone
+        rc, st = ssh(f"rs sh {INSTALLED}/dvfsmgr.sh status")
+        if procs("dvfsmgr-rpi5", "dvfsmgr.sh") != procs(INSTALLED[1:] + "/dvfsmgr") or "dvfsmgr.sh: running" not in st:
+            pytest.skip(f"a DVFS manager other than the installed one, or not plainly running, is on the target: {st}")
+        rc, out = ssh(f"rs sh {INSTALLED}/dvfsmgr.sh stop")
+        assert rc == 0 and "stopped;" in out, f"the installed manager did not stop at 1500 MHz: {out}"
+        restart = True
+    try:
+        yield from module_folder(dvfs_build)
+    finally:
+        if restart:
+            rc, out = ssh(f"rs sh {INSTALLED}/dvfsmgr.sh start")
+            assert rc == 0 and "started" in out, f"the installed manager did not start again: {out}"
+
+
+def module_folder(dvfs_build):
+    """dvfs's folder on the target and its manager (a generator, the fixture's body)."""
     work = f"/data/home/{os.environ['ON_LOGIN_USER']}/dvfstest-{uuid.uuid4().hex[:12]}"
     rc, out = ssh(f"mkdir {work}")
     assert rc == 0, out
