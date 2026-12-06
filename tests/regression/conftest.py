@@ -9,6 +9,7 @@ The target's tests (marker `pi`) run only with --pi, and use the real settings, 
 """
 from __future__ import annotations
 
+import atexit
 import os
 import shutil
 import signal
@@ -56,6 +57,7 @@ JAVA = find_java()
 
 # The sandbox: a home folder and the stand-in commands, one per test session
 SANDBOX = Path(tempfile.mkdtemp(prefix="on-regression-"))
+atexit.register(shutil.rmtree, SANDBOX, ignore_errors=True)   # also when no session runs (--help, a usage error)
 HOME = SANDBOX / "home"
 STUBS = SANDBOX / "bin"
 HOME.mkdir()
@@ -220,9 +222,9 @@ def pi_ssh(commands, timeout=120):
     return run([SH, str(TOOLS / "pi_ssh.sh"), commands], timeout=timeout)
 
 
-@pytest.hookimpl(hookwrapper=True)
+@pytest.hookimpl(hookwrapper=True, trylast=True)
 def pytest_sessionfinish(session, exitstatus):
-    # around the other implementations: after an interrupt they tear down the interrupted test's fixtures, which use
-    # the sandbox, and if one of them raises, the sandbox is still removed
+    # the innermost wrapper: around the implementations that tear down the interrupted test's fixtures after an
+    # interrupt, which use the sandbox, so that if one of them raises, the sandbox is still removed
     yield
     shutil.rmtree(SANDBOX, ignore_errors=True)
