@@ -451,8 +451,9 @@ static void blit(const uint8_t *px, int w, int h, int x0, int y0)
 
 /* The tile's name as configured: on one line at scale 6 if it fits, else on two lines broken at the first space (or
  * one line if it has none) at scale 5, or 3 (the next size the font has) when a line is still too wide, the lines
- * 10 x scale apart so the first line's descenders clear the second's capitals by 2 px (11 x scale at scale 3, for a
- * wider gap at that small size; at 10 x scale only brackets touch, at scale 5 too). */
+ * 10 x scale apart so the first line's descenders clear the second's tall lowercase letters (b d f h k l) by 2 px and
+ * its capitals by more (11 x scale at scale 3, for a wider gap at that small size; at 10 x scale only brackets touch,
+ * at scale 5 too). */
 static void draw_name(const struct tile *t)
 {
 	char a[sizeof(t->name)], b[sizeof(t->name)] = "";

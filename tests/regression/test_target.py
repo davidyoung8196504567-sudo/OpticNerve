@@ -897,9 +897,9 @@ def test_launch_panel(target, tmp_path):
                     # report (Y-05)
                     def read(cmd):
                         try:
-                            return pi_ssh(cmd, timeout=20)[1]
+                            return pi_ssh(cmd, timeout=30)[1]   # status may take about 23 s on a slow tick
                         except subprocess.TimeoutExpired:
-                            return "no answer within 20 s"
+                            return "no answer within 30 s"
                     hz = read("vcmailbox 0x00030002 8 8 3 0").split()
                     st = read(f"rs sh {DVFS_SH} status").strip()
                     seen = f"stop: {stop.strip()}\nclock: {hz}\nstatus: {st}"
