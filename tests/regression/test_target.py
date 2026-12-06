@@ -892,9 +892,16 @@ def test_launch_panel(target, tmp_path):
                         rc, stop = pi_ssh(f"slay -f power_panel >/dev/null 2>&1; rs sh {DVFS_SH} stop", timeout=180)
                     except subprocess.TimeoutExpired:
                         rc, stop = None, "no answer within 180 s"
-                    # read whether or not the stop answered, and reported with it either way (U-04)
-                    hz = pi_ssh("vcmailbox 0x00030002 8 8 3 0")[1].split()
-                    st = pi_ssh(f"rs sh {DVFS_SH} status")[1].strip()
+                    # read whether or not the stop answered, and reported with it either way (U-04); each read has
+                    # a short limit of its own, so that a firmware that does not answer cannot hide the stop's
+                    # report (Y-05)
+                    def read(cmd):
+                        try:
+                            return pi_ssh(cmd, timeout=20)[1]
+                        except subprocess.TimeoutExpired:
+                            return "no answer within 20 s"
+                    hz = read("vcmailbox 0x00030002 8 8 3 0").split()
+                    st = read(f"rs sh {DVFS_SH} status").strip()
                     seen = f"stop: {stop.strip()}\nclock: {hz}\nstatus: {st}"
                     assert rc == 0 and "stopped;" in stop, f"dvfsmgr.sh stop did not confirm 1500 MHz\n{seen}"
                     assert len(hz) >= 7 and hz[5] == "0x00000003" and int(hz[6], 16) == 1500000000, \

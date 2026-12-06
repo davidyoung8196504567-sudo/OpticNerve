@@ -69,7 +69,7 @@ or `stop -apps` ends; the power panel tile opens our power panel, which its clos
 not run, the test starts it as root, in Auto so the clock may reach 2400 MHz, and stops it right after, checking
 1500 MHz); `stop` leaves a started app running, `stop -apps` ends it; the close X ends the panel. The test skips when
 a power panel already runs, whether or not the launcher shows its tile. When the manager's state is not clear, it
-leaves the power panel step (LP15) alone out and warns; the warning is in pytest's warnings summary at the end of the
+leaves out only the power panel step (LP15) and warns; the warning is in pytest's warnings summary at the end of the
 run, and the run's record should copy it) and
 `test_key_chord` (ON-AG-004: with a Terminal opened from the launcher panel and logged in, text with q, n and x types
 as typed, Q held with N tapped switches apps, and Q and N held with X closes the Terminal). Marked `watched`, they run only when asked for, `python -m pytest --pi --watched -m watched`,
