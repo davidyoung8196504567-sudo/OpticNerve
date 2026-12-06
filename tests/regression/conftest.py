@@ -57,7 +57,8 @@ JAVA = find_java()
 
 # The sandbox: a home folder and the stand-in commands, one per test session
 SANDBOX = Path(tempfile.mkdtemp(prefix="on-regression-"))
-atexit.register(shutil.rmtree, SANDBOX, ignore_errors=True)   # also when no session runs (--help, a usage error)
+# also when no session runs (--help, a usage error); only in this process, not in a child forked from it
+atexit.register(lambda pid=os.getpid(): os.getpid() == pid and shutil.rmtree(SANDBOX, ignore_errors=True))
 HOME = SANDBOX / "home"
 STUBS = SANDBOX / "bin"
 HOME.mkdir()
@@ -71,6 +72,8 @@ for name in ("ssh", "scp", "notify-send"):
 def clean_env(**extra):
     """The sandbox environment: the stand-ins first on PATH, the sandbox home, a display that does not exist, and
     only what Windows needs to start programs and find Python's packages; plus EXTRA."""
+    if not (STUBS / "ssh").is_file():   # a second pytest.main in one process keeps the first's test modules
+        raise RuntimeError(f"the sandbox {SANDBOX} is gone: its session has ended")
     env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "APPDATA", "LOCALAPPDATA",
                                       "PATHEXT", "COMSPEC") if k in os.environ}
     env["PATH"] = str(STUBS) + os.pathsep + env["PATH"]
@@ -224,7 +227,8 @@ def pi_ssh(commands, timeout=120):
 
 @pytest.hookimpl(hookwrapper=True, trylast=True)
 def pytest_sessionfinish(session, exitstatus):
-    # the innermost wrapper: around the implementations that tear down the interrupted test's fixtures after an
-    # interrupt, which use the sandbox, so that if one of them raises, the sandbox is still removed
+    # the innermost wrapper (trylast): pluggy skips the teardowns of old-style wrappers outside one that re-raises, as
+    # terminalreporter's does in pytest 7.4. Around the implementations that tear down the remaining fixtures (also
+    # after an interrupt), which use the sandbox, so that if one of them raises, the sandbox is still removed
     yield
     shutil.rmtree(SANDBOX, ignore_errors=True)
