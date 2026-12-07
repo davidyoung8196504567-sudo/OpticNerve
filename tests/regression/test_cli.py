@@ -67,6 +67,23 @@ def test_deploy_refuses_options_serve_must_not_get(option, safe_target):
     assert rc != 0 and "not a serve option" in out, out
 
 
+def test_deploy_sd8_needs_dvfs(safe_target):
+    env = dict(safe_target, ON_LOGIN_PASSWORD="unused")
+    rc, out = py(TOOLS / "opticnerve_deploy.py", "boot", "on", "-sd8", env=env)
+    assert rc != 0 and "-sd8 needs -dvfs" in out, out
+
+
+def test_deploy_dvfs_block_parses(need_sh, safe_target, tmp_path):
+    """boot.sh's start of the DVFS manager (boot on -dvfs) parses; test_start_at_boot_hook checks the Pi's boot.sh
+    against it."""
+    rc, block = py("-c", f"import sys; sys.path.insert(0, {str(TOOLS)!r}); import opticnerve_deploy as d; "
+                   "print(d.dvfs_block(), end='')", env=safe_target)
+    assert rc == 0 and "dvfsmgr.sh start >>" in block, block
+    (tmp_path / "block.sh").write_text(block, newline="\n")
+    rc, out = run([need_sh, "-n", str(tmp_path / "block.sh")])
+    assert rc == 0, out
+
+
 @pytest.mark.parametrize("setting,args,starts_with", [("0", [], "-nopointer"), ("1", [], None), (None, [], None),
                                                        ("1", ["-nopointer"], "-nopointer")])
 def test_deploy_start_pointer_setting(setting, args, starts_with, safe_target):

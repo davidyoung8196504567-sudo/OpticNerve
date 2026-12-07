@@ -25,7 +25,7 @@ import uuid
 
 import pytest
 
-from conftest import ROOT, SH, TOOLS, pi_ssh, run
+from conftest import ROOT, SH, TOOLS, dvfs_boot_settled, pi_ssh, run
 
 pytestmark = pytest.mark.pi
 
@@ -384,6 +384,12 @@ def test_start_at_boot_hook(target):
     # the guard, the panel's whole command (in the background), then the agent
     assert len(lines) == 3 and lines[0].endswith("! pidin -f n | grep -q launch_panel; then") \
         and lines[1].split(":", 1)[1].strip() == panel and "exec " in lines[2], out
+    # the DVFS manager's start (boot on -dvfs), when there: as this checkout writes it
+    rc, script = pi_ssh(f"cat {boot}")
+    if "dvfsmgr.sh start >" in script:
+        sys.path.insert(0, str(TOOLS))
+        import opticnerve_deploy
+        assert opticnerve_deploy.dvfs_block() in script.replace("\r\n", "\n"), script
 
 
 def test_mouse_not_held_without_a_viewer(target):
@@ -761,7 +767,9 @@ def test_launch_panel(target, tmp_path):
     assert "procnto" in out, f"pidin did not list the target's processes: {out[-200:]}"
     if "power_panel" in out:
         pytest.skip("a power panel is already running on the target")
-    if "OpticNerve Power Panel" in launch_tiles_expected():
+    if "OpticNerve Power Panel" in launch_tiles_expected() and not dvfs_boot_settled():
+        lp15_out = "the DVFS manager's start at boot is still pending after 180 s"
+    elif "OpticNerve Power Panel" in launch_tiles_expected():
         st = pi_ssh(f"rs sh {DVFS_SH} status; test -e /dev/dvfs_ext && echo dvfs_ext")[1].splitlines()
         guard = any(l.startswith("dvfsmgr.sh: guardian") for l in st)
         stale = any("has not moved" in l for l in st)
@@ -769,9 +777,9 @@ def test_launch_panel(target, tmp_path):
             mgr_up = True
         elif not ("dvfsmgr.sh: not running" in st and "dvfs_ext" not in st and not guard):
             lp15_out = f"the DVFS manager's state is not clear: {st}"
-        if lp15_out:
-            import warnings
-            warnings.warn(f"LP15 (the power panel tile) left out: {lp15_out}")
+    if lp15_out:
+        import warnings
+        warnings.warn(f"LP15 (the power panel tile) left out: {lp15_out}")
     qnxuser = pi_ssh("id -u qnxuser")[1].strip()
     panel = [SH, str(TOOLS / "launch_panel.sh")]
     apps = {"Terminal": ("usr/bin/st", lambda rgb: max(rgb) < 25),                                 # a black window

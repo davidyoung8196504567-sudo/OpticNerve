@@ -15,7 +15,8 @@
                                                               -dvfs: also the DVFS manager, when installed, 120 s
                                                               after boot; -sd8 (with -dvfs): the next boot first
                                                               reads the clock for 90 s (SD8). boot on without -dvfs
-                                                              takes the manager's start out again
+                                                              takes the manager's start out again; both are refused
+                                                              when the manager is not installed
     python host/tools/opticnerve_deploy.py boot off           no start at boot: takes the two lines out, deletes boot.sh
     python host/tools/opticnerve_deploy.py boot               say whether the agent starts at boot, and how
     python host/tools/opticnerve_deploy.py status             print the agent's status text
@@ -28,7 +29,8 @@
 
 BINARY defaults to agent/build/aarch64le/opticnerve. Everything on the target lives in one folder,
 /data/opticnerve/ (bin/, etc/, var/, share/); nothing else on the target is changed (with `boot on`: two lines in
-the image's post_startup.sh, and its backup), and `vncserv` is not touched.
+the image's post_startup.sh, and its backup; with -dvfs, at boot, a flag in /dev/shmem and the DVFS manager's log
+lines; with -sd8, dvfs/sd8 until the next boot), and `vncserv` is not touched.
 Each step prints what it changed and the SHA-256 of each file it put there, for the record in
 docs/CONFIG_MANAGEMENT.md.
 
@@ -180,15 +182,63 @@ BOOT = f"{DEST}/etc/boot.sh"
 SCREEN_SH = f"{DEST}/etc/screen.sh"   # run by BOOT first when present (host/qemu/guest_boot.sh puts one there)
 DVFS = f"{DEST}/dvfs"   # the DVFS manager's own install (docs/CONFIG_MANAGEMENT.md), not this script's
 DVFS_LOG, SD8_LOG = "/data/var/log/dvfsmgr.log", "/data/var/log/dvfs-sd8.log"
+DVFS_BOOT = "/dev/shmem/opticnerve-dvfs-boot"   # this boot's start of the manager: pending, then done
 HOOK_MARK = "# OpticNerve agent at boot"
-HOOK =f"{HOOK_MARK} (host/tools/opticnerve_deploy.py boot on|off)\\n[ -x {BOOT} ] && {BOOT} &\\n"
+HOOK = f"{HOOK_MARK} (host/tools/opticnerve_deploy.py boot on|off)\\n[ -x {BOOT} ] && {BOOT} &\\n"
+
+
+def dvfs_block():
+    """boot.sh's start of the DVFS manager (boot on -dvfs)."""
+    return (
+        "# The DVFS manager (boot on -dvfs), when installed, once per boot: a hand run of this script finds\n"
+        f"# {DVFS_BOOT} (/dev/shmem is emptied by a reboot) and starts nothing. It says\n"
+        "# pending until the start has been tried, then done; the target's tests wait for it. In the background, so\n"
+        "# it never holds up the agent, and 120 s after this script starts, so not in the first 120 s after boot\n"
+        "# (private DESIGN_DVFS.md 4.1: the firmware's turbo from boot); a wait that fails starts nothing.\n"
+        "# dvfsmgr.sh start refuses when one runs, and logs to its own log. With dvfs/sd8 there (boot on -sd8), the\n"
+        "# first 90 s are also read, once, beside the wait: the ARM clock, the core voltage and the temperature each\n"
+        "# second, read only (SD8). A read still running 30 s after the wait (a firmware that does not answer) starts\n"
+        "# nothing. Forked twice, so that no shell is left as the agent's unwaited child.\n"
+        f"if [ -x {DVFS}/bin/dvfsmgr.sh ] && (set -C; echo pending > {DVFS_BOOT}) 2>/dev/null; then\n"
+        "\t( (trap '' HUP\n"
+        "\tr=\n"
+        f"\tif [ -e {DVFS}/sd8 ]; then\n"
+        f"\t\trm -f {DVFS}/sd8\n"
+        "\t\t{ echo \"sd8: $(date)\"; i=0\n"
+        "\t\twhile [ $i -lt 90 ]; do\n"
+        "\t\t\techo $i $(date +%s) $(for t in '0x00030002 8 8 3 0' '0x00030003 8 8 1 0' '0x00030006 8 8 0 0'; do\n"
+        "\t\t\t\tLD_LIBRARY_PATH=/proc/boot /system/bin/vcmailbox $t; echo /; done)\n"
+        "\t\t\tsleep 1; i=$((i + 1))\n"
+        "\t\tdone\n"
+        f"\t\techo \"sd8 done: $(date)\"; }} >> {SD8_LOG} 2>&1 &\n"
+        "\t\tr=$!\n"
+        "\tfi\n"
+        "\tif ! sleep 120; then\n"
+        f"\t\techo \"boot: $(date): the 120 s wait failed: dvfsmgr.sh not started\" >> {DVFS_LOG}\n"
+        "\telse\n"
+        "\t\t# kill -0 fails on QNX once the child has ended, though not waited for (measured, dvfsmgr.sh)\n"
+        "\t\tj=0; while [ -n \"$r\" ] && kill -0 $r 2>/dev/null && [ $j -lt 30 ]; do sleep 1; j=$((j + 1)); done\n"
+        "\t\tif [ -n \"$r\" ] && kill -0 $r 2>/dev/null; then\n"
+        f"\t\t\techo \"sd8 incomplete: $(date): a read still running 30 s after the wait\" >> {SD8_LOG}\n"
+        f"\t\t\techo \"boot: $(date): SD8 still reading: dvfsmgr.sh not started\" >> {DVFS_LOG}\n"
+        "\t\telse\n"
+        f"\t\t\techo \"boot: $(date): dvfsmgr.sh start\" >> {DVFS_LOG}\n"
+        f"\t\t\tsh {DVFS}/bin/dvfsmgr.sh start >> {DVFS_LOG} 2>&1\n"
+        "\t\tfi\n"
+        "\tfi\n"
+        f"\techo done > {DVFS_BOOT}) & ) < /dev/null > /dev/null 2>&1\n"
+        "fi\n")
 
 
 def boot_state():
     return remote(f"""
         echo "hook lines in {POST}: $(grep -c '^{HOOK_MARK}' {POST})"
-        grep -e 'exec ' -e 'launch_panel -daemon' -e 'dvfsmgr.sh start' {BOOT} 2>/dev/null || echo 'no boot script'
+        test -e {BOOT} || echo 'no boot script'
+        grep -v '^[[:space:]]*#' {BOOT} 2>/dev/null | grep -e 'exec ' -e 'launch_panel -daemon' -e 'dvfsmgr.sh start >'
+        test -x {DVFS}/bin/dvfsmgr.sh && echo 'DVFS manager installed' || echo 'DVFS manager not installed'
         test -e {DVFS}/sd8 && echo 'SD8 is read at the next boot'
+        test -e {DVFS_BOOT} && echo "this boot's start of the DVFS manager: $(cat {DVFS_BOOT})"
+        rs grep '^boot: ' {DVFS_LOG} 2>/dev/null | tail -1
         echo "launcher panels running: $(rs pidin -f n | grep -c launch_panel)"   # root's, so pidin as root
         rs tail -3 {DEST}/var/launch.log 2>/dev/null
     """, check=False)
@@ -217,23 +267,7 @@ def boot(args):
         if sd8 and not dvfs:
             sys.exit("-sd8 needs -dvfs")
         opts = serve_options([a for a in args[1:] if a not in ("-dvfs", "-sd8")])
-        dvfs_block = (
-            "# The DVFS manager (boot on -dvfs), when installed: in the background, so it never holds up the agent,\n"
-            "# and 120 s after this script starts, so not in the first 120 s after boot (private DESIGN_DVFS.md 4.1:\n"
-            "# the firmware's turbo from boot). dvfsmgr.sh start refuses when one runs, and logs to its own log.\n"
-            "# With dvfs/sd8 there (boot on -sd8), the first 90 s are read first, once: the ARM clock, the core\n"
-            "# voltage and the temperature each second, read only (SD8).\n"
-            f"if [ -x {DVFS}/bin/dvfsmgr.sh ]; then\n"
-            f"\t(i=0; if [ -e {DVFS}/sd8 ]; then rm -f {DVFS}/sd8; echo \"sd8: $(date)\" >> {SD8_LOG}\n"
-            "\t\twhile [ $i -lt 90 ]; do\n"
-            "\t\t\techo $i $(date +%s) $(for t in '0x00030002 8 8 3 0' '0x00030003 8 8 1 0' '0x00030006 8 8 0 0'; do\n"
-            f"\t\t\t\tLD_LIBRARY_PATH=/proc/boot /system/bin/vcmailbox $t; echo /; done) >> {SD8_LOG} 2>&1\n"
-            "\t\t\tsleep 1; i=$((i + 1))\n"
-            "\t\tdone\n"
-            "\tfi\n"
-            f"\tsleep $((120 - i)); echo \"boot: $(date): dvfsmgr.sh start\" >> {DVFS_LOG}\n"
-            f"\tsh {DVFS}/bin/dvfsmgr.sh start < /dev/null >> {DVFS_LOG} 2>&1) &\n"
-            "fi\n") if dvfs else ""
+        block = dvfs_block() if dvfs else ""
         log, panel_log = f"{DEST}/var/serve.log", f"{DEST}/var/launch.log"
         with tempfile.TemporaryDirectory() as tmp:   # boot.sh is written here and copied to the target
             script = Path(tmp) / "boot.sh"
@@ -245,7 +279,7 @@ def boot(args):
                 "# A target whose image's own Screen does not suit keeps a script that restarts it in etc/screen.sh\n"
                 "# (the QEMU guest without a GPU: host/qemu/guest_boot.sh); it runs first.\n"
                 f"if [ -x {SCREEN_SH} ]; then echo \"boot: $(date): screen.sh\" >> {log}; {SCREEN_SH} >> {log} 2>&1; fi\n"
-                + dvfs_block +
+                + block +
                 f"waitfor /dev/screen/ 30 || {{ echo \"boot: $(date): no /dev/screen, agent not started\" >> {log}; exit 1; }}\n"
                 "# The launcher panel, unless one runs (boot.sh run by hand): in the background, so it never holds up the\n"
                 "# agent, once the image's own launcher is up (up to 30 s), so the panel opens over it. Started as\n"
@@ -265,7 +299,9 @@ def boot(args):
             copy(script, f"{STAGE}/boot.sh")
         out = remote(f"""
             set -e
-            test -x {DEST}/bin/opticnerve || {{ echo 'not installed'; exit 1; }}
+            test -x {DEST}/bin/opticnerve || {{ echo 'not installed'; rm -rf {STAGE}; exit 1; }}
+            {f"test -x {DVFS}/bin/dvfsmgr.sh || {{ echo 'the DVFS manager is not installed ({DVFS}/bin/): -dvfs "
+             f"refused, nothing changed'; rm -rf {STAGE}; exit 1; }}" if dvfs else ""}
             sh -n {STAGE}/boot.sh
             rs cp {STAGE}/boot.sh {BOOT}.new
             rs chown root:root {BOOT}.new; rs chmod 755 {BOOT}.new
@@ -284,12 +320,12 @@ def boot(args):
         """)
         print(out)
         print(f"boot on: {POST} starts {BOOT} (serve -passfile={DEST}/etc/vncpasswd{opts}, and the launcher panel "
-              f"when installed{', and the DVFS manager after 120 s' if dvfs else ''}{', SD8 read at the next boot' if sd8 else ''}); "
-              f"backup {POST_BACKUP}")
+              f"when installed{', and the DVFS manager after 120 s' if dvfs else ''}"
+              f"{', SD8 read at the next boot' if sd8 else ''}); backup {POST_BACKUP}")
     elif args == ["off"]:
         out = remote(f"""
             set -e
-            rs rm -f {BOOT}
+            rs rm -f {BOOT} {DVFS}/sd8
             if [ "$(grep -c '^{HOOK_MARK}' {POST})" -eq 0 ]; then echo '{POST}: no hook, not changed'; exit 0; fi
             mkdir -p {STAGE} && chmod 700 {STAGE}
             {WITHOUT_HOOK} > {STAGE}/post
@@ -302,7 +338,8 @@ def boot(args):
             fi
         """)
         print(out)
-        print(f"boot off: {POST} no longer starts the agent; a running agent keeps running")
+        print(f"boot off: {POST} no longer starts the agent (nor the DVFS manager); a running agent, and a running "
+              "or pending DVFS manager, keep running (dvfsmgr.sh stop ends the manager)")
     else:
         sys.exit("usage: opticnerve_deploy.py boot [on [-dvfs [-sd8]] [OPTION...] | off]")
 
@@ -348,8 +385,8 @@ def undo():
         rs pidin -p vncserv -f an | tail -1
     """, check=False)
     print(out)
-    print(f"removed {DEST} but its dvfs/ (the DVFS manager's own install, if there); vncserv line above should show "
-          "the image's own vncserv, unchanged")
+    print(f"removed {DEST} but its dvfs/ (the DVFS manager's own install, if there; a running manager is not "
+          "stopped: dvfsmgr.sh stop); vncserv line above should show the image's own vncserv, unchanged")
 
 
 def main():
