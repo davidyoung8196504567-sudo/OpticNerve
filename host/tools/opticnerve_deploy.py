@@ -30,7 +30,7 @@
 BINARY defaults to agent/build/aarch64le/opticnerve. Everything on the target lives in one folder,
 /data/opticnerve/ (bin/, etc/, var/, share/); nothing else on the target is changed (with `boot on`: two lines in
 the image's post_startup.sh, and its backup; with -dvfs, at boot, a flag in /dev/shmem and the DVFS manager's log
-lines; with -sd8, dvfs/sd8 until the next boot), and `vncserv` is not touched.
+lines; with -sd8, dvfs/sd8 until the next boot, and dvfs/sd8-stop while SD8 ends), and `vncserv` is not touched.
 Each step prints what it changed and the SHA-256 of each file it put there, for the record in
 docs/CONFIG_MANAGEMENT.md.
 
@@ -183,26 +183,34 @@ SCREEN_SH = f"{DEST}/etc/screen.sh"   # run by BOOT first when present (host/qem
 DVFS = f"{DEST}/dvfs"   # the DVFS manager's own install (docs/CONFIG_MANAGEMENT.md), not this script's
 DVFS_LOG, SD8_LOG = "/data/var/log/dvfsmgr.log", "/data/var/log/dvfs-sd8.log"
 DVFS_BOOT = "/dev/shmem/opticnerve-dvfs-boot"   # this boot's start of the manager: pending, then done
-SD8_STOP = "/dev/shmem/opticnerve-dvfs-sd8-stop"   # the end of the 120 s wait: SD8 stops reading
+SD8_STOP = f"{DVFS}/sd8-stop"   # the end of the 120 s wait: SD8 stops reading (root's folder, not /dev/shmem)
 HOOK_MARK = "# OpticNerve agent at boot"
 HOOK = f"{HOOK_MARK} (host/tools/opticnerve_deploy.py boot on|off)\\n[ -x {BOOT} ] && {BOOT} &\\n"
+
+
+def flag_clear():
+    """Shell: removes anything at DVFS_BOOT but root's regular file (a link, a FIFO, a folder: /dev/shmem is writable
+    by anyone), as dvfsmgr.sh's put() does for its files."""
+    return (f"if [ -h {DVFS_BOOT} ] || {{ [ -e {DVFS_BOOT} ] && ! {{ [ -f {DVFS_BOOT} ] && [ -O {DVFS_BOOT} ]; }}; }}; "
+            f"then rm -rf {DVFS_BOOT}; fi")
 
 
 def dvfs_block():
     """boot.sh's start of the DVFS manager (boot on -dvfs)."""
     return (
         "# The DVFS manager (boot on -dvfs), when installed, once per boot: a hand run of this script finds\n"
-        f"# {DVFS_BOOT} (/dev/shmem is emptied by a reboot; anything there but root's regular\n"
-        "# file is removed first, as dvfsmgr.sh's put() does) and starts nothing. It says pending until the start has\n"
-        "# been tried, then done; the target's tests wait for it. In the background, so it never holds up the agent,\n"
-        "# and 120 s after this script starts (about 131 s after boot), so not in the first 120 s after boot (private\n"
-        "# DESIGN_DVFS.md 4.1: the firmware's turbo from boot); a wait that fails starts nothing. dvfsmgr.sh start\n"
-        "# refuses when one runs, and logs to its own log. With dvfs/sd8 there (boot on -sd8), the first 90 s are\n"
-        "# also read, once, beside the wait: the ARM clock, the core voltage and the temperature each second, read\n"
-        "# only (SD8), 90 passes or until the wait is over (a stop file). A read that has not ended 30 s after that\n"
-        "# (a firmware that does not answer) is ended, and nothing is started. Forked twice, so that no shell is left\n"
-        "# as the agent's unwaited child.\n"
-        f"if [ -e {DVFS_BOOT} ] && ! {{ [ -f {DVFS_BOOT} ] && [ -O {DVFS_BOOT} ]; }}; then rm -f {DVFS_BOOT}; fi\n"
+        f"# {DVFS_BOOT} (/dev/shmem is emptied by a reboot; anything there but root's\n"
+        "# regular file is removed first) and starts nothing. It says pending until the start has been tried, then\n"
+        "# done (marked: boot on -dvfs, for the boot it ran in); the target's tests wait for it. In the background,\n"
+        "# so it never holds up the agent, and 120 s after this script starts (about 131 s after boot), so not in\n"
+        "# the first 120 s after boot (private DESIGN_DVFS.md 4.1: the firmware's turbo from boot); a wait that fails\n"
+        "# starts nothing. dvfsmgr.sh start refuses when one runs, and logs to its own log.\n"
+        "# With dvfs/sd8 there (boot on -sd8), the first 90 s are also read, once, beside the wait: the ARM clock,\n"
+        "# the core voltage and the temperature each second, read only (SD8), for 90 passes or until the wait is\n"
+        f"# over ({SD8_STOP}). A reading that has not ended 30 s after that (a firmware that does not\n"
+        "# answer) is killed, and nothing is started. Forked twice, so that no shell is left as the agent's unwaited\n"
+        "# child.\n"
+        f"{flag_clear()}\n"
         f"if [ -x {DVFS}/bin/dvfsmgr.sh ] && (set -C; echo pending > {DVFS_BOOT}) 2>/dev/null; then\n"
         "\t( (trap '' HUP\n"
         f"\trm -f {SD8_STOP}; r=\n"
@@ -220,20 +228,23 @@ def dvfs_block():
         "\tfi\n"
         "\tif ! sleep 120; then\n"
         f"\t\techo \"boot: $(date): the 120 s wait failed: dvfsmgr.sh not started\" >> {DVFS_LOG}\n"
+        f"\t\tif [ -n \"$r\" ]; then true > {SD8_STOP}; kill $r 2>/dev/null; fi\n"
         "\telse\n"
-        f"\t\t: > {SD8_STOP}\n"
+        f"\t\tif [ -n \"$r\" ]; then true > {SD8_STOP}; fi\n"
         "\t\t# kill -0 fails on QNX once the child has ended, though not waited for (measured, dvfsmgr.sh)\n"
         "\t\tj=0; while [ -n \"$r\" ] && kill -0 $r 2>/dev/null && [ $j -lt 30 ]; do sleep 1; j=$((j + 1)); done\n"
         "\t\tif [ -n \"$r\" ] && kill -0 $r 2>/dev/null; then\n"
         "\t\t\tkill $r\n"
         "\t\t\techo \"sd8 incomplete: $(date): a firmware read had not ended 30 s after the wait; the reading\" \\\n"
-        f"\t\t\t\t\"was ended (a call that does not return may stay)\" >> {SD8_LOG}\n"
+        f"\t\t\t\t\"was killed (a call that does not return may stay)\" >> {SD8_LOG}\n"
         f"\t\t\techo \"boot: $(date): SD8's firmware read did not end: dvfsmgr.sh not started\" >> {DVFS_LOG}\n"
         "\t\telse\n"
         f"\t\t\techo \"boot: $(date): dvfsmgr.sh start\" >> {DVFS_LOG}\n"
         f"\t\t\tsh {DVFS}/bin/dvfsmgr.sh start >> {DVFS_LOG} 2>&1\n"
         "\t\tfi\n"
         "\tfi\n"
+        f"\trm -f {SD8_STOP}\n"
+        f"\t{flag_clear()}\n"
         f"\techo done > {DVFS_BOOT}) & ) < /dev/null > /dev/null 2>&1\n"
         "fi\n")
 
@@ -245,7 +256,7 @@ def boot_state():
         grep -v '^[[:space:]]*#' {BOOT} 2>/dev/null | grep -e 'exec ' -e 'launch_panel -daemon' -e 'dvfsmgr.sh start >'
         test -x {DVFS}/bin/dvfsmgr.sh && echo 'DVFS manager installed' || echo 'DVFS manager not installed'
         test -e {DVFS}/sd8 && echo 'SD8 is read at the next boot'
-        test -e {DVFS_BOOT} && echo "this boot's start of the DVFS manager: $(cat {DVFS_BOOT})"
+        rs test -e {DVFS_BOOT} && echo "this boot's start of the DVFS manager: $(rs cat {DVFS_BOOT})"
         rs grep '^boot: ' {DVFS_LOG} 2>/dev/null | tail -1
         echo "launcher panels running: $(rs pidin -f n | grep -c launch_panel)"   # root's, so pidin as root
         rs tail -3 {DEST}/var/launch.log 2>/dev/null
@@ -316,7 +327,8 @@ def boot(args):
             rs mv {BOOT}.new {BOOT}
             {f"rs touch {DVFS}/sd8" if sd8 else f"rs rm -f {DVFS}/sd8"}
             # this boot needs no start from a hand run of boot.sh: the flag says done (when there is none yet)
-            {f"rs sh -c 'set -C; echo done > {DVFS_BOOT}' 2>/dev/null || true" if dvfs else ""}
+            {f"rs sh -c '{flag_clear()}; test -e {DVFS_BOOT} || (set -C; echo marked > {DVFS_BOOT})' "
+             "2>/dev/null || true" if dvfs else ""}
             # the backup is the file without our lines: taken afresh whenever it has none (a later edit by anyone kept)
             test "$(grep -c '^{HOOK_MARK}' {POST})" -ne 0 || rs cp -p {POST} {POST_BACKUP}
             # the hook goes before the image's last step (its process count), once

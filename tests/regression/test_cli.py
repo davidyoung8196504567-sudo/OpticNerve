@@ -89,14 +89,15 @@ def test_deploy_dvfs_block_parses(need_sh, safe_target, tmp_path):
 @pytest.mark.parametrize("case,call,wait,sd8_says,started", [
     ("answers", "", "sleep 6", "sd8 done: 3 passes", True),
     ("slow", "sleep 0.4", "sleep 1", "sd8 stopped by the end of the wait", True),
-    ("stalled", "sleep 20", "sleep 1", "sd8 incomplete", False),
-    ("wait fails", "", "false", "", False),   # SD8 is not waited for
+    ("stalled", "sleep 7", "sleep 1", "sd8 incomplete", False),
+    ("wait fails", "", "false", "", False),
 ])
 def test_deploy_dvfs_block_runs(case, call, wait, sd8_says, started, need_sh, safe_target, tmp_path):
-    """The block run by the host's sh with stand-ins (scaled down: a 1 s wait (6 s where SD8 should end first), 3
-    passes, 3 s grace): it starts the
-    manager after a wait that did not fail, once (a second run starts nothing), and not when a firmware read does not
-    end; SD8 stops at the end of the wait, and its record says how it ended."""
+    """The block run by the host's sh with stand-ins, scaled down (the wait 1 s, or 6 s where SD8 should end first; 3
+    passes; a 3 s grace): it starts the manager after a wait that did not fail, once (a second run starts nothing),
+    and not when a firmware read does not end or the wait fails, when the reading is killed; SD8 stops at the end
+    of the wait, its record says how it ended, and its errors are in it; a stop file left from before and a folder
+    at the flag's path are removed first; the flag says done at the end."""
     rc, block = py("-c", f"import sys; sys.path.insert(0, {str(TOOLS)!r}); import opticnerve_deploy as d; "
                    "print(d.dvfs_block(), end='')", env=safe_target)
     assert rc == 0, block
@@ -108,6 +109,8 @@ def test_deploy_dvfs_block_runs(case, call, wait, sd8_says, started, need_sh, sa
     for f in ("dvfs/bin/dvfsmgr.sh", "vc"):
         os.chmod(tmp_path / f, 0o755)
     (tmp_path / "dvfs/sd8").touch()
+    (tmp_path / "dvfs/sd8-stop").touch()   # left from before: removed, or SD8 would read nothing
+    (tmp_path / "shm/opticnerve-dvfs-boot").mkdir()   # not root's regular file: removed, or nothing would start
     for a, b in (("/data/opticnerve/dvfs", f"{t}/dvfs"), ("/dev/shmem", f"{t}/shm"), ("/data/var/log", f"{t}/log"),
                  ("/system/bin/vcmailbox", f"{t}/vc"), ("sleep 120", wait), ("-lt 30 ]", "-lt 3 ]"),
                  ("-lt 90", "-lt 3")):
@@ -115,21 +118,27 @@ def test_deploy_dvfs_block_runs(case, call, wait, sd8_says, started, need_sh, sa
         block = block.replace(a, b)
     (tmp_path / "boot.sh").write_text(block, newline="\n")
     flag, sd8, mgr = tmp_path / "shm/opticnerve-dvfs-boot", tmp_path / "log/dvfs-sd8.log", tmp_path / "log/dvfsmgr.log"
+    began = time.monotonic()
     for n in (1, 2):   # the second run, as by hand, finds the flag and starts nothing
         # not run(): its job object would end the block's background processes with the script
         r = subprocess.run([need_sh, str(tmp_path / "boot.sh")], stdin=subprocess.DEVNULL, capture_output=True,
                            text=True, timeout=30)
         assert r.returncode == 0, r.stdout + r.stderr
         end = time.monotonic() + 20
-        while time.monotonic() < end and flag.read_text().strip() != "done":
+        while time.monotonic() < end and not (flag.is_file() and flag.read_text().strip() == "done"):
             time.sleep(0.2)
-        assert flag.read_text().strip() == "done", case
-    time.sleep(2)   # a second start would come 1 s after the second run
+        assert flag.is_file() and flag.read_text().strip() == "done", case
+    # a second start would come 1 s after the second run; a stalled call ends after 7 s, and a reading that was not
+    # killed would then write its end
+    time.sleep(max(2, 8 - (time.monotonic() - began)) if case == "stalled" else 2)
     log = mgr.read_text() if mgr.exists() else ""
     assert log.count("manager start") == (1 if started else 0), log
-    assert sd8_says in sd8.read_text(), sd8.read_text()
-    assert case == "stalled" or "vc error" in sd8.read_text(), sd8.read_text()   # its errors are in its log
-    assert not (tmp_path / "dvfs/sd8").exists()
+    text = sd8.read_text()
+    assert sd8_says in text, text
+    assert case in ("stalled", "wait fails") or "vc error" in text, text
+    # a reading that was killed (a stalled call; a wait that failed) writes no end
+    assert case not in ("stalled", "wait fails") or ("sd8 done" not in text and "sd8 stopped" not in text), text
+    assert not (tmp_path / "dvfs/sd8").exists() and not (tmp_path / "dvfs/sd8-stop").exists()
 
 
 @pytest.mark.parametrize("setting,args,starts_with", [("0", [], "-nopointer"), ("1", [], None), (None, [], None),

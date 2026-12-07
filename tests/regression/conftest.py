@@ -226,27 +226,31 @@ def pi_ssh(commands, timeout=120):
     return run([SH, str(TOOLS / "pi_ssh.sh"), commands], timeout=timeout)
 
 
-DVFS_BOOT = "/dev/shmem/opticnerve-dvfs-boot"   # host/tools/opticnerve_deploy.py's
+DVFS_BOOT, BOOT_SH = "/dev/shmem/opticnerve-dvfs-boot", "/data/opticnerve/etc/boot.sh"   # opticnerve_deploy.py's
 
 
 def dvfs_boot_pending(secs=180):
     """Why this boot's start of the DVFS manager (opticnerve_deploy.py boot on -dvfs) is still pending, or None when
-    it is not (no flag, or done), waiting up to secs seconds for it (it comes about 131 s after boot, up to about
-    160 s with SD8): a test that stops or starts the manager meanwhile would race it (R-005 AG-05). A pending flag
-    with no shell of boot.sh left is stale (the start was ended) and not waited for. Read as root; a target that does
-    not answer fails (V-09)."""
+    it is not (no flag, or done or marked), waiting up to secs seconds for it (it comes about 131 s after boot, up
+    to about 160 s with SD8): a test that stops or starts the manager meanwhile would race it (R-005 AG-05). A
+    pending flag with no shell of boot.sh left (as the image's startup runs it: /bin/sh and its whole path) is stale
+    (the start was ended) and not waited for. Read as root; a target that does not answer, or a flag that cannot be
+    read, fails (V-09)."""
+    shell = f"/bin/sh {BOOT_SH}"
     end = time.monotonic() + secs
     while True:
-        rc, out = pi_ssh(f"rs cat {DVFS_BOOT} 2>/dev/null || echo none; "
-                         "rs pidin -f A | grep -c '[/]opticnerve/etc/boot.sh'; echo answered")
-        words = out.split()
-        if rc != 0 or len(words) != 3 or words[2] != "answered":
-            pytest.fail(f"the target did not answer whether the DVFS manager's start at boot is pending: {out}")
-        if words[0] != "pending":
+        rc, out = pi_ssh(f"rs sh -c 'if test -e {DVFS_BOOT}; then cat {DVFS_BOOT} || echo unreadable; "
+                         "else echo none; fi'; rs pidin -f A; echo answered")
+        lines = [l.strip() for l in out.splitlines()]
+        if rc != 0 or not lines or lines[-1] != "answered" or lines[0] not in ("pending", "done", "marked", "none") \
+                or not any("procnto" in l for l in lines):
+            pytest.fail(f"the target did not say whether the DVFS manager's start at boot is pending: {out[-500:]}")
+        if lines[0] != "pending":
             return None
-        if words[1] == "0":
-            return (f"{DVFS_BOOT} says pending, but no shell of boot.sh is left (a start that was ended): reboot, or "
-                    "remove the file as root")
+        shells = [l for l in lines if l == shell]
+        if not shells:
+            return (f"{DVFS_BOOT} says pending, but no {shell} is left (a start that was ended): reboot, or remove "
+                    "the file as root")
         if time.monotonic() >= end:
             return f"the DVFS manager's start at boot is still pending after {secs} s"
         time.sleep(5)

@@ -3,7 +3,7 @@
 The tests to run after changing the code. From the repository root:
 
 ```
-python -m pytest                     # the host tests: no target needed (about 15 s)
+python -m pytest                     # the host tests: no target needed (about 75 s)
 python -m pytest --pi -m pi          # the target's tests (the Pi at ON_HOST, the agent running)
 python -m pytest --pi                # all of them
 python -m pytest -m "not slow"       # without the builds and compiles
@@ -47,9 +47,8 @@ They change nothing a person could be using (but `test_dvfs.py` stops the instal
 starts it again, and waits first for its start at boot when that is pending): none moves the pointer or types (the
 exceptions, the pointer arrow, mouse hold and close X tests, are marked `watched` and run only with `--watched`: see
 below). `test_robustness` fills every client slot and the demo panel test shows the panel on the target's screen for
-a few seconds, so both are skipped
-while any client is connected to the agent (also one still at its password prompt); someone connecting during the
-minute or two the robustness checks take is refused. The demo panel test is also skipped while a panel is running.
+a few seconds, so both are skipped while any client is connected to the agent (also one still at its password
+prompt); someone connecting during the minute or two the robustness checks take is refused. The demo panel test is also skipped while a panel is running.
 `test_core_test_on_the_target` works in a folder of its own (`ontest-<random>` in the login user's home) and removes
 it; the port forward test takes the forward's one-off entry out of `~/.ssh/known_hosts` again.
 
