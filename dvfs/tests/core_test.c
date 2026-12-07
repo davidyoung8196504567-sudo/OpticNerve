@@ -162,6 +162,10 @@ int main(void)
     CHECK(s.mode == DC_SEMI && s.level == 1);
     dc_text_ext(&s, buf, sizeof buf, 1);
     CHECK(strstr(buf, "\nlevel 1\nsemi_level 1\n"));
+    in = sim(6, 72, 0, 50); /* above the cap: the level in force drops to the lowest, the asked one stays */
+    dc_tick(&s, &in);
+    dc_text_ext(&s, buf, sizeof buf, 1);
+    CHECK(strstr(buf, "\nlevel 3\nsemi_level 1\n"));
     dc_close(&s, 2);
 
     /* DH10 (C-12) the cap's edges, the table's limits, a full client table, a stalled firmware's text */

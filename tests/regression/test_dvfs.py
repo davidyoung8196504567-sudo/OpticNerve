@@ -89,6 +89,13 @@ def start_again(work, opts=""):
     assert "started" in out, out
 
 
+def kill_guard():
+    """Ends, with KILL, the process the guardian's file names, only when it runs dvfsmgr.sh (a test's failure
+    handler, for a guardian dvfsmgr.sh may not know; R-006 BA-04)."""
+    ssh("g=$(rs cat /dev/shmem/dvfsmgr-guard.pid 2>/dev/null) && [ -n \"$g\" ] && "
+        "rs pidin -p $g -f A | grep -q 'dvfsmgr\\.sh ' && rs kill -9 $g")
+
+
 def ssh(cmd, timeout=120):
     rc, out = pi_ssh(cmd, timeout=timeout)
     return rc, out
@@ -234,7 +241,7 @@ def test_guardian_known_when_started_as_at_boot(dvfs):
     except BaseException:
         # a guardian dvfsmgr.sh cannot name would make the next stop restore beside it: end it first, then stop
         # the manager (which restores), and start the module's manager again
-        ssh("g=$(rs cat /dev/shmem/dvfsmgr-guard.pid 2>/dev/null) && [ -n \"$g\" ] && rs kill -9 $g")
+        kill_guard()
         ssh(f"rs sh {dvfs}/dvfsmgr.sh stop")
         start_again(dvfs)
         raise
@@ -253,14 +260,23 @@ def test_start_status_stop_under_ksh(dvfs):
                       "sleep 2; done")
         assert rc == 0 and "dvfsmgr.sh: started" in out, out
         rc, st = ssh(f"{ksh} status'")
-        rc2, guard = ssh("rs pidin -p $(rs cat /dev/shmem/dvfsmgr-guard.pid) -f A")
+        rc2, guard = ssh("g=$(rs cat /dev/shmem/dvfsmgr-guard.pid); rs pidin -p $g -f A; rs cat /proc/$g/exefile")
         assert rc == 0 and "dvfsmgr.sh: guardian" in st and f"{dvfs}/dvfsmgr.sh guard -l {levels}" in guard, \
             st + guard
+        # R-006 BA-03: the guardian's program is the image's sh (/proc/boot/sh, a link to ksh; exefile ends in a NUL)
+        assert guard.replace("\0", "").strip().splitlines()[-1] == "/proc/boot/sh", f"not under ksh: {guard}"
+        mark = f"=== test_start_status_stop_under_ksh {uuid.uuid4().hex[:8]}"
+        mark_log(mark)
         rc, out = ssh(f"{ksh} stop'")
-        assert rc == 0 and "stopped;" in out, out
+        assert rc == 0 and "stopped;" in out and "still running after 10 s" not in out, out
+        # TERM ended the manager, then the guardian's restore, and only after it stop's own (as test_stop_by_term)
+        steps = re.findall(r"dvfsmgr: ended, rate 1500 MHz$|manager ended with 0|restore confirmed 1500 MHz|"
+                           r"restored 1500 MHz", log_since(mark), re.M)
+        assert steps == ["dvfsmgr: ended, rate 1500 MHz", "manager ended with 0", "restore confirmed 1500 MHz",
+                         "restored 1500 MHz", "restore confirmed 1500 MHz", "restored 1500 MHz"], steps
         assert firmware_hz() == 1500000000
     except BaseException:
-        ssh("g=$(rs cat /dev/shmem/dvfsmgr-guard.pid 2>/dev/null) && [ -n \"$g\" ] && rs kill -9 $g")
+        kill_guard()
         ssh(f"rs sh {dvfs}/dvfsmgr.sh stop")
         raise
     finally:
@@ -489,7 +505,8 @@ def test_thermal_cap(dvfs):
         assert wait_for(lambda: ext(dvfs).get("sample", "0") not in ("0", "1"), 5)
         rc, out = ssh(f"(sleep 4) | {dvfs}/dvfs_hold -level 0 & sleep 2.5; {dvfs}/dvfs_hold -read ext; wait")
         e = dict(l.split(" ", 1) for l in out.splitlines() if " " in l)
-        assert e["mode"] == "semi" and e["level"] == "3" and "temperature" in e["lowest_only"].split(), out
+        assert e["mode"] == "semi" and e["level"] == "3" and e["semi_level"] == "0" \
+            and "temperature" in e["lowest_only"].split(), out
         assert int(e["rate_hz"]) == LEVELS[-1] * 1000000 and e["allowed_from"] == "3", out
     finally:
         rc, out = ssh(f"rs sh {dvfs}/dvfsmgr.sh stop && rs sh {dvfs}/dvfsmgr.sh start -l {','.join(map(str, LEVELS))}")
