@@ -208,6 +208,24 @@ def test_priorities(dvfs):
     assert rc2 == 0 and guard.split()[1:] == ["65f"], guard
 
 
+def test_guardian_known_when_started_as_at_boot(dvfs):
+    """DB: started as boot.sh starts it (opticnerve_deploy.py boot on -dvfs: from boot's environment, PATH
+    /proc/boot first, through DVFS_START_ENV), the manager runs under its guardian and dvfsmgr.sh knows that guardian
+    (status names it); under boot's own sh (ksh) it did not (2026-12-07)."""
+    sys.path.insert(0, str(TOOLS))
+    import opticnerve_deploy
+    rc, out = ssh(f"rs sh {dvfs}/dvfsmgr.sh stop")
+    assert rc == 0 and "stopped;" in out, out
+    levels = ",".join(map(str, LEVELS))
+    rc, out = ssh(f"i=0; while [ $i -lt 20 ]; do rs env -i PATH=/proc/boot:/system/bin sh -c 'cd /; "
+                  f"{opticnerve_deploy.DVFS_START_ENV} sh {dvfs}/dvfsmgr.sh start -l {levels} < /dev/null' && break; "
+                  "i=$((i + 1)); sleep 2; done")
+    assert "started" in out, out
+    rc, st = ssh(f"rs sh {dvfs}/dvfsmgr.sh status")
+    rc2, guard = ssh("rs pidin -p $(rs cat /dev/shmem/dvfsmgr-guard.pid) -f A")
+    assert "dvfsmgr.sh: guardian" in st and f"{dvfs}/dvfsmgr.sh guard -l {levels}" in guard, st + guard
+
+
 def test_refused_while_a_manager_runs(dvfs):
     """DM: with the manager running, the restore (-r, and dvfsmgr.sh restore) and a second start are refused, and
     the clock and the manager are left as they were (G-07, G-09)."""

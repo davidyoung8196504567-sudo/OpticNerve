@@ -183,6 +183,10 @@ SCREEN_SH = f"{DEST}/etc/screen.sh"   # run by BOOT first when present (host/qem
 DVFS = f"{DEST}/dvfs"   # the DVFS manager's own install (docs/CONFIG_MANAGEMENT.md), not this script's
 DVFS_LOG, SD8_LOG = "/data/var/log/dvfsmgr.log", "/data/var/log/dvfs-sd8.log"
 DVFS_BOOT = "/dev/shmem/opticnerve-dvfs-boot"   # this boot's start of the manager: pending, done, or marked
+# The manager is started with the PATH it is tested with (rs: /usr/bin first, so sh is bash, and on and pidin are
+# /usr/bin's): at boot, /proc/boot first makes sh ksh, under which dvfsmgr.sh does not know its own guardian
+# (measured 2026-12-07: its arguments read "dvfsmgr.sh dvfsmgr.sh"). env looks sh up in that PATH.
+DVFS_START_ENV = "env PATH=/usr/bin:/proc/boot:/system/bin"
 SD8_STOP = f"{DVFS}/sd8-stop"   # the end of the 120 s wait: SD8 stops reading (root's folder, not /dev/shmem)
 HOOK_MARK = "# OpticNerve agent at boot"
 HOOK = f"{HOOK_MARK} (host/tools/opticnerve_deploy.py boot on|off)\\n[ -x {BOOT} ] && {BOOT} &\\n"
@@ -245,7 +249,7 @@ def dvfs_block():
         f"\t\techo \"boot: $(date): SD8's firmware read did not end: dvfsmgr.sh not started\" >> {DVFS_LOG}\n"
         "\telse\n"
         f"\t\techo \"boot: $(date): dvfsmgr.sh start\" >> {DVFS_LOG}\n"
-        f"\t\tsh {DVFS}/bin/dvfsmgr.sh start >> {DVFS_LOG} 2>&1\n"
+        f"\t\t{DVFS_START_ENV} sh {DVFS}/bin/dvfsmgr.sh start >> {DVFS_LOG} 2>&1\n"
         "\tfi\n"
         f"\trm -f {SD8_STOP}\n"
         f"\t{flag_clear()}\n"
