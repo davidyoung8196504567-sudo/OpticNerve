@@ -48,9 +48,9 @@ starts it again, and waits first for its start at boot when that is pending): no
 exceptions, the pointer arrow, mouse hold and close X tests, are marked `watched` and run only with `--watched`: see
 below). `test_robustness` fills every client slot and the demo panel test shows the panel on the target's screen for
 a few seconds, so both are skipped while any client is connected to the agent (also one still at its password
-prompt); someone connecting during the minute or two the robustness checks take is refused. The demo panel test is also skipped while a panel is running.
-`test_core_test_on_the_target` works in a folder of its own (`ontest-<random>` in the login user's home) and removes
-it; the port forward test takes the forward's one-off entry out of `~/.ssh/known_hosts` again.
+prompt); someone connecting during the minute or two the robustness checks take is refused. The demo panel test is
+also skipped while a panel is running. `test_core_test_on_the_target` works in a folder of its own (`ontest-<random>`
+in the login user's home) and removes it; the port forward test takes the forward's one-off entry out of `~/.ssh/known_hosts` again.
 
 After a change to `agent/` is committed, the byte comparison is skipped (the summary says so) until
 `record_build.py` records the new state; the file names the commit that last changed `agent/`. When the bytes

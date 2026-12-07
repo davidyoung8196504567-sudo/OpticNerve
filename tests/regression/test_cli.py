@@ -4,6 +4,7 @@ leaves this host: the scripts run in the sandbox of conftest.py, whose stand-in 
 connect, and the refusal tests point every address at a closed port on 127.0.0.1 (safe_target).
 """
 import os
+import re
 import subprocess
 import sys
 import time
@@ -89,15 +90,16 @@ def test_deploy_dvfs_block_parses(need_sh, safe_target, tmp_path):
 @pytest.mark.parametrize("case,call,wait,sd8_says,started", [
     ("answers", "", "sleep 6", "sd8 done: 3 passes", True),
     ("slow", "sleep 0.4", "sleep 1", "sd8 stopped by the end of the wait", True),
-    ("stalled", "sleep 7", "sleep 1", "sd8 incomplete", False),
-    ("wait fails", "", "false", "", False),
+    ("stalled", '[ -e "$0.stalled" ] || { touch "$0.stalled"; sleep 7; }', "sleep 1", "sd8 incomplete", False),
+    ("wait fails", "", "false", "sd8 stopped by the end of the wait", False),
 ])
 def test_deploy_dvfs_block_runs(case, call, wait, sd8_says, started, need_sh, safe_target, tmp_path):
     """The block run by the host's sh with stand-ins, scaled down (the wait 1 s, or 6 s where SD8 should end first; 3
     passes; a 3 s grace): it starts the manager after a wait that did not fail, once (a second run starts nothing),
-    and not when a firmware read does not end or the wait fails, when the reading is killed; SD8 stops at the end
-    of the wait, its record says how it ended, and its errors are in it; a stop file left from before and a folder
-    at the flag's path are removed first; the flag says done at the end."""
+    and not when the wait fails, or a firmware read does not end (only the first call stalls, for 7 s), when the
+    reading is killed and writes nothing more; SD8 stops at the end of the wait, also one that failed, its record
+    says how it ended, and its errors are in it; a stop file left from before and a folder at the flag's path are
+    removed first; the flag says done at the end."""
     rc, block = py("-c", f"import sys; sys.path.insert(0, {str(TOOLS)!r}); import opticnerve_deploy as d; "
                    "print(d.dvfs_block(), end='')", env=safe_target)
     assert rc == 0, block
@@ -128,16 +130,18 @@ def test_deploy_dvfs_block_runs(case, call, wait, sd8_says, started, need_sh, sa
         while time.monotonic() < end and not (flag.is_file() and flag.read_text().strip() == "done"):
             time.sleep(0.2)
         assert flag.is_file() and flag.read_text().strip() == "done", case
-    # a second start would come 1 s after the second run; a stalled call ends after 7 s, and a reading that was not
-    # killed would then write its end
-    time.sleep(max(2, 8 - (time.monotonic() - began)) if case == "stalled" else 2)
+    # a second start would come 1 s after the second run; the stalled call returns 7 s after the start, and a
+    # reading that was not killed then writes on (its next pass by about 9 s); an SD8 that the failed wait did not
+    # stop writes "sd8 done" at about 3 s
+    time.sleep(max(2, {"stalled": 9.5, "wait fails": 4}.get(case, 0) - (time.monotonic() - began)))
     log = mgr.read_text() if mgr.exists() else ""
     assert log.count("manager start") == (1 if started else 0), log
     text = sd8.read_text()
-    assert sd8_says in text, text
+    # its last word: no reading nor end after it (a stalled call that returns after the kill may log that its output
+    # had nowhere to go)
+    after = text.split(sd8_says, 1)[1].splitlines()[1:] if sd8_says in text else None
+    assert after is not None and not [l for l in after if l.startswith("sd8") or re.match(r"\d+ \d+ ", l)], text
     assert case in ("stalled", "wait fails") or "vc error" in text, text
-    # a reading that was killed (a stalled call; a wait that failed) writes no end
-    assert case not in ("stalled", "wait fails") or ("sd8 done" not in text and "sd8 stopped" not in text), text
     assert not (tmp_path / "dvfs/sd8").exists() and not (tmp_path / "dvfs/sd8-stop").exists()
 
 
