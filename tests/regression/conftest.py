@@ -229,17 +229,26 @@ def pi_ssh(commands, timeout=120):
 DVFS_BOOT = "/dev/shmem/opticnerve-dvfs-boot"   # host/tools/opticnerve_deploy.py's
 
 
-def dvfs_boot_settled(secs=180):
-    """Whether this boot's start of the DVFS manager (opticnerve_deploy.py boot on -dvfs) is no longer pending,
-    waiting up to secs seconds for it (it comes 120 s after boot, up to 150 s with SD8): a test that stops or starts
-    the manager meanwhile would race it (R-005 AG-05)."""
+def dvfs_boot_pending(secs=180):
+    """Why this boot's start of the DVFS manager (opticnerve_deploy.py boot on -dvfs) is still pending, or None when
+    it is not (no flag, or done), waiting up to secs seconds for it (it comes about 131 s after boot, up to about
+    160 s with SD8): a test that stops or starts the manager meanwhile would race it (R-005 AG-05). A pending flag
+    with no shell of boot.sh left is stale (the start was ended) and not waited for. Read as root; a target that does
+    not answer fails (V-09)."""
     end = time.monotonic() + secs
     while True:
-        rc, out = pi_ssh(f"cat {DVFS_BOOT} 2>/dev/null || echo none")
-        if rc == 0 and out.strip() != "pending":
-            return True
+        rc, out = pi_ssh(f"rs cat {DVFS_BOOT} 2>/dev/null || echo none; "
+                         "rs pidin -f A | grep -c '[/]opticnerve/etc/boot.sh'; echo answered")
+        words = out.split()
+        if rc != 0 or len(words) != 3 or words[2] != "answered":
+            pytest.fail(f"the target did not answer whether the DVFS manager's start at boot is pending: {out}")
+        if words[0] != "pending":
+            return None
+        if words[1] == "0":
+            return (f"{DVFS_BOOT} says pending, but no shell of boot.sh is left (a start that was ended): reboot, or "
+                    "remove the file as root")
         if time.monotonic() >= end:
-            return False
+            return f"the DVFS manager's start at boot is still pending after {secs} s"
         time.sleep(5)
 
 

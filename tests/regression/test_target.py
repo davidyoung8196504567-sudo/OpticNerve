@@ -25,7 +25,7 @@ import uuid
 
 import pytest
 
-from conftest import ROOT, SH, TOOLS, dvfs_boot_settled, pi_ssh, run
+from conftest import ROOT, SH, TOOLS, dvfs_boot_pending, pi_ssh, run
 
 pytestmark = pytest.mark.pi
 
@@ -386,7 +386,7 @@ def test_start_at_boot_hook(target):
         and lines[1].split(":", 1)[1].strip() == panel and "exec " in lines[2], out
     # the DVFS manager's start (boot on -dvfs), when there: as this checkout writes it
     rc, script = pi_ssh(f"cat {boot}")
-    if "dvfsmgr.sh start >" in script:
+    if any("dvfsmgr.sh start" in l for l in script.splitlines() if not l.lstrip().startswith("#")):
         sys.path.insert(0, str(TOOLS))
         import opticnerve_deploy
         assert opticnerve_deploy.dvfs_block() in script.replace("\r\n", "\n"), script
@@ -757,19 +757,18 @@ def test_launch_panel(target, tmp_path):
     (1920x1080 only). Where the power panel tile is shown and the DVFS manager does not run, LP15 starts the manager
     (as root, in Auto: the clock may go up to 2400 MHz) and stops it again right after, checking the clock is back at
     1500 MHz. Skips when a power panel already runs; LP15 alone is left out, with a warning, when the manager's state
-    is not clear."""
+    is not clear, or while its start at boot is pending (opticnerve_deploy.py boot on -dvfs)."""
     launch_panel_skips(target)
     mgr_up = False   # LP15: a DVFS manager that runs and answers is used, and left running
-    lp15_out = None   # why LP15 is left out
     # whether or not the tile is shown: someone may be using a power panel, and the test's stop -apps and its cleanup's
     # slay would end it (X-05); checked before the manager's status, which a run that skips need not wait for (X-02)
     out = pi_ssh("rs pidin -f an")[1]
     assert "procnto" in out, f"pidin did not list the target's processes: {out[-200:]}"
     if "power_panel" in out:
         pytest.skip("a power panel is already running on the target")
-    if "OpticNerve Power Panel" in launch_tiles_expected() and not dvfs_boot_settled():
-        lp15_out = "the DVFS manager's start at boot is still pending after 180 s"
-    elif "OpticNerve Power Panel" in launch_tiles_expected():
+    power_tile = "OpticNerve Power Panel" in launch_tiles_expected()
+    lp15_out = power_tile and dvfs_boot_pending() or None   # why LP15 is left out
+    if power_tile and not lp15_out:
         st = pi_ssh(f"rs sh {DVFS_SH} status; test -e /dev/dvfs_ext && echo dvfs_ext")[1].splitlines()
         guard = any(l.startswith("dvfsmgr.sh: guardian") for l in st)
         stale = any("has not moved" in l for l in st)

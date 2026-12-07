@@ -4,7 +4,9 @@ leaves this host: the scripts run in the sandbox of conftest.py, whose stand-in 
 connect, and the refusal tests point every address at a closed port on 127.0.0.1 (safe_target).
 """
 import os
+import subprocess
 import sys
+import time
 
 import pytest
 
@@ -82,6 +84,52 @@ def test_deploy_dvfs_block_parses(need_sh, safe_target, tmp_path):
     (tmp_path / "block.sh").write_text(block, newline="\n")
     rc, out = run([need_sh, "-n", str(tmp_path / "block.sh")])
     assert rc == 0, out
+
+
+@pytest.mark.parametrize("case,call,wait,sd8_says,started", [
+    ("answers", "", "sleep 6", "sd8 done: 3 passes", True),
+    ("slow", "sleep 0.4", "sleep 1", "sd8 stopped by the end of the wait", True),
+    ("stalled", "sleep 20", "sleep 1", "sd8 incomplete", False),
+    ("wait fails", "", "false", "", False),   # SD8 is not waited for
+])
+def test_deploy_dvfs_block_runs(case, call, wait, sd8_says, started, need_sh, safe_target, tmp_path):
+    """The block run by the host's sh with stand-ins (scaled down: a 1 s wait (6 s where SD8 should end first), 3
+    passes, 3 s grace): it starts the
+    manager after a wait that did not fail, once (a second run starts nothing), and not when a firmware read does not
+    end; SD8 stops at the end of the wait, and its record says how it ended."""
+    rc, block = py("-c", f"import sys; sys.path.insert(0, {str(TOOLS)!r}); import opticnerve_deploy as d; "
+                   "print(d.dvfs_block(), end='')", env=safe_target)
+    assert rc == 0, block
+    t = tmp_path.as_posix()
+    for d in ("dvfs/bin", "shm", "log"):
+        (tmp_path / d).mkdir(parents=True)
+    (tmp_path / "dvfs/bin/dvfsmgr.sh").write_text('#!/bin/sh\necho "manager $*"\n', newline="\n")
+    (tmp_path / "vc").write_text(f'#!/bin/sh\n{call}\necho "vc $*"\necho "vc error" >&2\n', newline="\n")
+    for f in ("dvfs/bin/dvfsmgr.sh", "vc"):
+        os.chmod(tmp_path / f, 0o755)
+    (tmp_path / "dvfs/sd8").touch()
+    for a, b in (("/data/opticnerve/dvfs", f"{t}/dvfs"), ("/dev/shmem", f"{t}/shm"), ("/data/var/log", f"{t}/log"),
+                 ("/system/bin/vcmailbox", f"{t}/vc"), ("sleep 120", wait), ("-lt 30 ]", "-lt 3 ]"),
+                 ("-lt 90", "-lt 3")):
+        assert a in block, a
+        block = block.replace(a, b)
+    (tmp_path / "boot.sh").write_text(block, newline="\n")
+    flag, sd8, mgr = tmp_path / "shm/opticnerve-dvfs-boot", tmp_path / "log/dvfs-sd8.log", tmp_path / "log/dvfsmgr.log"
+    for n in (1, 2):   # the second run, as by hand, finds the flag and starts nothing
+        # not run(): its job object would end the block's background processes with the script
+        r = subprocess.run([need_sh, str(tmp_path / "boot.sh")], stdin=subprocess.DEVNULL, capture_output=True,
+                           text=True, timeout=30)
+        assert r.returncode == 0, r.stdout + r.stderr
+        end = time.monotonic() + 20
+        while time.monotonic() < end and flag.read_text().strip() != "done":
+            time.sleep(0.2)
+        assert flag.read_text().strip() == "done", case
+    time.sleep(2)   # a second start would come 1 s after the second run
+    log = mgr.read_text() if mgr.exists() else ""
+    assert log.count("manager start") == (1 if started else 0), log
+    assert sd8_says in sd8.read_text(), sd8.read_text()
+    assert case == "stalled" or "vc error" in sd8.read_text(), sd8.read_text()   # its errors are in its log
+    assert not (tmp_path / "dvfs/sd8").exists()
 
 
 @pytest.mark.parametrize("setting,args,starts_with", [("0", [], "-nopointer"), ("1", [], None), (None, [], None),

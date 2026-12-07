@@ -130,9 +130,9 @@ python host/tools/opticnerve_deploy.py boot off
 `boot on` is the one change outside `/data/opticnerve/`: two lines near the end of the image's startup script,
 `/system/etc/startup/post_startup.sh` (kept as it was in `post_startup.sh.orig-opticnerve`), that run
 `/data/opticnerve/etc/boot.sh` after Screen is up; `boot off` takes them out again. With `boot on -dvfs`, boot.sh
-also starts the DVFS manager, when it is installed, 120 s after boot, once per boot (it leaves a flag in
-`/dev/shmem/` and writes to the manager's log in `/data/var/log/`); wait about three minutes after such a reboot
-before running the target's tests (they wait for that start). To take it all off again:
+also starts the DVFS manager, when it is installed, 120 s after boot.sh starts (about 131 s after boot), once per
+boot (it leaves a flag in `/dev/shmem/` and writes to the manager's log in `/data/var/log/`); wait about three
+minutes after such a reboot before running the target's tests (they wait for that start). To take it all off again:
 
 ```
 python host/tools/opticnerve_deploy.py undo        # stops the agent, boot off, and deletes /data/opticnerve/

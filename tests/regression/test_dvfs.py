@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import ROOT, SH, TOOLS, dvfs_boot_settled, pi_ssh, run
+from conftest import ROOT, SH, TOOLS, dvfs_boot_pending, pi_ssh, run
 
 pytestmark = [pytest.mark.pi, pytest.mark.slow]
 
@@ -136,8 +136,9 @@ def dvfs(target, dvfs_build):
     """The four programs in a folder of their own on the target, the manager running with four levels; afterwards the
     manager stopped, the clock checked at 1500 MHz and the folder removed. The installed manager, if it runs, is
     stopped first and started again at the end with the options it had."""
-    if not dvfs_boot_settled():
-        pytest.skip("the DVFS manager's start at boot is still pending after 180 s")
+    pending = dvfs_boot_pending()
+    if pending:
+        pytest.skip(pending)
     if procs("power_panel"):
         pytest.skip("a power panel is already running on the target")
     if procs("dvfs_hold"):
@@ -148,13 +149,14 @@ def dvfs(target, dvfs_build):
         # someone's own and left alone
         rc, st = ssh(f"rs sh {INSTALLED}/dvfsmgr.sh status")
         # its options, from the guardian's arguments (dvfsmgr.sh guard OPTIONS), for the start again
-        rc, guard = ssh("rs pidin -p $(cat /dev/shmem/dvfsmgr-guard.pid) -f A")
+        rc, guard = ssh("rs pidin -p $(rs cat /dev/shmem/dvfsmgr-guard.pid) -f A")
         mark = f"{INSTALLED}/dvfsmgr.sh guard"
         args = guard.split(mark, 1)[1].splitlines()[0].strip() if mark in guard else None
         whole = "dvfsmgr.sh: running" in st and "dvfsmgr.sh: guardian" in st and re.search(r"^sample ", st, re.M)
         if procs("dvfsmgr-rpi5", "dvfsmgr.sh") != procs(INSTALLED[1:] + "/dvfsmgr") or not whole or args is None \
                 or not re.fullmatch(r"[-\w.,= ]*", args):
-            pytest.skip(f"a DVFS manager other than the installed one, or not plainly running, is on the target: {st}")
+            pytest.skip(f"a DVFS manager other than the installed one, or not plainly running, is on the target: {st}"
+                        f" (its guardian: {guard.strip()})")
         rc, out = ssh(f"rs sh {INSTALLED}/dvfsmgr.sh stop")
         assert rc == 0 and "stopped;" in out, \
             f"the installed manager did not stop at 1500 MHz, and may be left stopped: {out}"

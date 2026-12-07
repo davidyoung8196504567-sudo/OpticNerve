@@ -183,6 +183,7 @@ SCREEN_SH = f"{DEST}/etc/screen.sh"   # run by BOOT first when present (host/qem
 DVFS = f"{DEST}/dvfs"   # the DVFS manager's own install (docs/CONFIG_MANAGEMENT.md), not this script's
 DVFS_LOG, SD8_LOG = "/data/var/log/dvfsmgr.log", "/data/var/log/dvfs-sd8.log"
 DVFS_BOOT = "/dev/shmem/opticnerve-dvfs-boot"   # this boot's start of the manager: pending, then done
+SD8_STOP = "/dev/shmem/opticnerve-dvfs-sd8-stop"   # the end of the 120 s wait: SD8 stops reading
 HOOK_MARK = "# OpticNerve agent at boot"
 HOOK = f"{HOOK_MARK} (host/tools/opticnerve_deploy.py boot on|off)\\n[ -x {BOOT} ] && {BOOT} &\\n"
 
@@ -191,36 +192,43 @@ def dvfs_block():
     """boot.sh's start of the DVFS manager (boot on -dvfs)."""
     return (
         "# The DVFS manager (boot on -dvfs), when installed, once per boot: a hand run of this script finds\n"
-        f"# {DVFS_BOOT} (/dev/shmem is emptied by a reboot) and starts nothing. It says\n"
-        "# pending until the start has been tried, then done; the target's tests wait for it. In the background, so\n"
-        "# it never holds up the agent, and 120 s after this script starts, so not in the first 120 s after boot\n"
-        "# (private DESIGN_DVFS.md 4.1: the firmware's turbo from boot); a wait that fails starts nothing.\n"
-        "# dvfsmgr.sh start refuses when one runs, and logs to its own log. With dvfs/sd8 there (boot on -sd8), the\n"
-        "# first 90 s are also read, once, beside the wait: the ARM clock, the core voltage and the temperature each\n"
-        "# second, read only (SD8). A read still running 30 s after the wait (a firmware that does not answer) starts\n"
-        "# nothing. Forked twice, so that no shell is left as the agent's unwaited child.\n"
+        f"# {DVFS_BOOT} (/dev/shmem is emptied by a reboot; anything there but root's regular\n"
+        "# file is removed first, as dvfsmgr.sh's put() does) and starts nothing. It says pending until the start has\n"
+        "# been tried, then done; the target's tests wait for it. In the background, so it never holds up the agent,\n"
+        "# and 120 s after this script starts (about 131 s after boot), so not in the first 120 s after boot (private\n"
+        "# DESIGN_DVFS.md 4.1: the firmware's turbo from boot); a wait that fails starts nothing. dvfsmgr.sh start\n"
+        "# refuses when one runs, and logs to its own log. With dvfs/sd8 there (boot on -sd8), the first 90 s are\n"
+        "# also read, once, beside the wait: the ARM clock, the core voltage and the temperature each second, read\n"
+        "# only (SD8), 90 passes or until the wait is over (a stop file). A read that has not ended 30 s after that\n"
+        "# (a firmware that does not answer) is ended, and nothing is started. Forked twice, so that no shell is left\n"
+        "# as the agent's unwaited child.\n"
+        f"if [ -e {DVFS_BOOT} ] && ! {{ [ -f {DVFS_BOOT} ] && [ -O {DVFS_BOOT} ]; }}; then rm -f {DVFS_BOOT}; fi\n"
         f"if [ -x {DVFS}/bin/dvfsmgr.sh ] && (set -C; echo pending > {DVFS_BOOT}) 2>/dev/null; then\n"
         "\t( (trap '' HUP\n"
-        "\tr=\n"
+        f"\trm -f {SD8_STOP}; r=\n"
         f"\tif [ -e {DVFS}/sd8 ]; then\n"
         f"\t\trm -f {DVFS}/sd8\n"
         "\t\t{ echo \"sd8: $(date)\"; i=0\n"
-        "\t\twhile [ $i -lt 90 ]; do\n"
+        f"\t\twhile [ $i -lt 90 ] && [ ! -e {SD8_STOP} ]; do\n"
         "\t\t\techo $i $(date +%s) $(for t in '0x00030002 8 8 3 0' '0x00030003 8 8 1 0' '0x00030006 8 8 0 0'; do\n"
         "\t\t\t\tLD_LIBRARY_PATH=/proc/boot /system/bin/vcmailbox $t; echo /; done)\n"
         "\t\t\tsleep 1; i=$((i + 1))\n"
         "\t\tdone\n"
-        f"\t\techo \"sd8 done: $(date)\"; }} >> {SD8_LOG} 2>&1 &\n"
+        "\t\tif [ $i -lt 90 ]; then echo \"sd8 stopped by the end of the wait after $i passes: $(date)\"\n"
+        f"\t\telse echo \"sd8 done: $i passes: $(date)\"; fi; }} >> {SD8_LOG} 2>&1 &\n"
         "\t\tr=$!\n"
         "\tfi\n"
         "\tif ! sleep 120; then\n"
         f"\t\techo \"boot: $(date): the 120 s wait failed: dvfsmgr.sh not started\" >> {DVFS_LOG}\n"
         "\telse\n"
+        f"\t\t: > {SD8_STOP}\n"
         "\t\t# kill -0 fails on QNX once the child has ended, though not waited for (measured, dvfsmgr.sh)\n"
         "\t\tj=0; while [ -n \"$r\" ] && kill -0 $r 2>/dev/null && [ $j -lt 30 ]; do sleep 1; j=$((j + 1)); done\n"
         "\t\tif [ -n \"$r\" ] && kill -0 $r 2>/dev/null; then\n"
-        f"\t\t\techo \"sd8 incomplete: $(date): a read still running 30 s after the wait\" >> {SD8_LOG}\n"
-        f"\t\t\techo \"boot: $(date): SD8 still reading: dvfsmgr.sh not started\" >> {DVFS_LOG}\n"
+        "\t\t\tkill $r\n"
+        "\t\t\techo \"sd8 incomplete: $(date): a firmware read had not ended 30 s after the wait; the reading\" \\\n"
+        f"\t\t\t\t\"was ended (a call that does not return may stay)\" >> {SD8_LOG}\n"
+        f"\t\t\techo \"boot: $(date): SD8's firmware read did not end: dvfsmgr.sh not started\" >> {DVFS_LOG}\n"
         "\t\telse\n"
         f"\t\t\techo \"boot: $(date): dvfsmgr.sh start\" >> {DVFS_LOG}\n"
         f"\t\t\tsh {DVFS}/bin/dvfsmgr.sh start >> {DVFS_LOG} 2>&1\n"
@@ -307,6 +315,8 @@ def boot(args):
             rs chown root:root {BOOT}.new; rs chmod 755 {BOOT}.new
             rs mv {BOOT}.new {BOOT}
             {f"rs touch {DVFS}/sd8" if sd8 else f"rs rm -f {DVFS}/sd8"}
+            # this boot needs no start from a hand run of boot.sh: the flag says done (when there is none yet)
+            {f"rs sh -c 'set -C; echo done > {DVFS_BOOT}' 2>/dev/null || true" if dvfs else ""}
             # the backup is the file without our lines: taken afresh whenever it has none (a later edit by anyone kept)
             test "$(grep -c '^{HOOK_MARK}' {POST})" -ne 0 || rs cp -p {POST} {POST_BACKUP}
             # the hook goes before the image's last step (its process count), once
