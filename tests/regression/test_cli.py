@@ -104,9 +104,15 @@ def test_deploy_dvfs_block_runs(case, call, wait, sd8_says, started, need_sh, sa
                    "print(d.dvfs_block(), end='')", env=safe_target)
     assert rc == 0, block
     t = tmp_path.as_posix()
+    tp = re.sub(r"^([A-Za-z]):/", lambda m: f"/{m.group(1).lower()}/", t)   # in a PATH: no drive colon (Git's sh)
     for d in ("dvfs/bin", "shm", "log"):
         (tmp_path / d).mkdir(parents=True)
-    (tmp_path / "dvfs/bin/dvfsmgr.sh").write_text('#!/bin/sh\necho "manager $*"\n', newline="\n")
+    # the manager's start reports the PATH it was started with: the block's DVFS_START_ENV, its /usr/bin replaced
+    # by a usrbin of the test's own (so the test needs no /usr/bin/sh: macOS has sh only in /bin)
+    (tmp_path / "dvfs/bin/dvfsmgr.sh").write_text('#!/bin/sh\necho "manager $* PATH=$PATH"\n', newline="\n")
+    (tmp_path / "usrbin").mkdir()
+    (tmp_path / "usrbin/sh").write_text('#!/bin/sh\nexec /bin/sh "$@"\n', newline="\n")
+    os.chmod(tmp_path / "usrbin/sh", 0o755)
     (tmp_path / "vc").write_text(f'#!/bin/sh\n{call}\necho "vc $*"\necho "vc error" >&2\n', newline="\n")
     for f in ("dvfs/bin/dvfsmgr.sh", "vc"):
         os.chmod(tmp_path / f, 0o755)
@@ -115,6 +121,7 @@ def test_deploy_dvfs_block_runs(case, call, wait, sd8_says, started, need_sh, sa
     (tmp_path / "shm/opticnerve-dvfs-boot").mkdir()   # not root's regular file: removed, or nothing would start
     for a, b in (("/data/opticnerve/dvfs", f"{t}/dvfs"), ("/dev/shmem", f"{t}/shm"), ("/data/var/log", f"{t}/log"),
                  ("/system/bin/vcmailbox", f"{t}/vc"), ("sleep 120", wait), ("-lt 30 ]", "-lt 3 ]"),
+                 ("env PATH=/usr/bin:", f"env PATH={tp}/usrbin:"),
                  ("-lt 90", "-lt 3")):
         assert a in block, a
         block = block.replace(a, b)
@@ -136,6 +143,7 @@ def test_deploy_dvfs_block_runs(case, call, wait, sd8_says, started, need_sh, sa
     time.sleep(max(2, {"stalled": 9.5, "wait fails": 4}.get(case, 0) - (time.monotonic() - began)))
     log = mgr.read_text() if mgr.exists() else ""
     assert log.count("manager start") == (1 if started else 0), log
+    assert not started or f"manager start PATH={tp}/usrbin:/proc/boot:/system/bin" in log, log
     text = sd8.read_text()
     # its last word: no reading nor end after it (a stalled call that returns after the kill may log that its output
     # had nowhere to go)

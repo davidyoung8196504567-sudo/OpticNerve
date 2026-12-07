@@ -333,7 +333,7 @@ def boot(args):
             rs cp {STAGE}/boot.sh {BOOT}.new
             rs chown root:root {BOOT}.new; rs chmod 755 {BOOT}.new
             rs mv {BOOT}.new {BOOT}
-            {f"rs touch {DVFS}/sd8" if sd8 else f"rs rm -f {DVFS}/sd8"}
+            {f"rs touch {DVFS}/sd8" if sd8 else f"rs rm -f {DVFS}/sd8 {SD8_STOP}"}
             # this boot needs no start from a hand run of boot.sh: the flag says marked (when there is none yet)
             {f"rs sh -c '{flag_clear()}; test -e {DVFS_BOOT} || (set -C; echo marked > {DVFS_BOOT})' "
              "2>/dev/null || true" if dvfs else ""}

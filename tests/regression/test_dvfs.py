@@ -214,16 +214,30 @@ def test_guardian_known_when_started_as_at_boot(dvfs):
     (status names it); under boot's own sh (ksh) it did not (2026-12-07)."""
     sys.path.insert(0, str(TOOLS))
     import opticnerve_deploy
+    # boot.sh's own start line, pointed at this module's folder and levels, without its redirection to the log
+    line = next(l.strip() for l in opticnerve_deploy.dvfs_block().splitlines() if "dvfsmgr.sh start >>" in l)
+    levels = ",".join(map(str, LEVELS))
+    start = line.split(" >>")[0].replace(f"{opticnerve_deploy.DVFS}/bin/dvfsmgr.sh start",
+                                         f"{dvfs}/dvfsmgr.sh start -l {levels}")
+    assert start != line.split(" >>")[0], line
     rc, out = ssh(f"rs sh {dvfs}/dvfsmgr.sh stop")
     assert rc == 0 and "stopped;" in out, out
-    levels = ",".join(map(str, LEVELS))
-    rc, out = ssh(f"i=0; while [ $i -lt 20 ]; do rs env -i PATH=/proc/boot:/system/bin sh -c 'cd /; "
-                  f"{opticnerve_deploy.DVFS_START_ENV} sh {dvfs}/dvfsmgr.sh start -l {levels} < /dev/null' && break; "
-                  "i=$((i + 1)); sleep 2; done")
-    assert "started" in out, out
-    rc, st = ssh(f"rs sh {dvfs}/dvfsmgr.sh status")
-    rc2, guard = ssh("rs pidin -p $(rs cat /dev/shmem/dvfsmgr-guard.pid) -f A")
-    assert "dvfsmgr.sh: guardian" in st and f"{dvfs}/dvfsmgr.sh guard -l {levels}" in guard, st + guard
+    try:
+        # boot's environment, as post_startup.sh gives it: PATH /proc/boot first (env -i: nothing else of ours)
+        rc, out = ssh(f"i=0; while [ $i -lt 20 ]; do rs env -i PATH=/proc/boot:/system/bin sh -c 'cd /; {start} "
+                      "< /dev/null' && break; i=$((i + 1)); sleep 2; done")
+        assert rc == 0 and "dvfsmgr.sh: started" in out, out
+        rc, st = ssh(f"rs sh {dvfs}/dvfsmgr.sh status")
+        rc2, guard = ssh("rs pidin -p $(rs cat /dev/shmem/dvfsmgr-guard.pid) -f A")
+        assert rc == 0 and "dvfsmgr.sh: guardian" in st and f"{dvfs}/dvfsmgr.sh guard -l {levels}" in guard, \
+            st + guard
+    except BaseException:
+        # a guardian dvfsmgr.sh cannot name would make the next stop restore beside it: end it first, then stop
+        # the manager (which restores), and start the module's manager again
+        ssh("g=$(rs cat /dev/shmem/dvfsmgr-guard.pid 2>/dev/null) && [ -n \"$g\" ] && rs kill -9 $g")
+        ssh(f"rs sh {dvfs}/dvfsmgr.sh stop")
+        start_again(dvfs)
+        raise
 
 
 def test_refused_while_a_manager_runs(dvfs):

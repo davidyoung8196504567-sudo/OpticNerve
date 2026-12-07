@@ -390,6 +390,12 @@ def test_start_at_boot_hook(target):
         sys.path.insert(0, str(TOOLS))
         import opticnerve_deploy
         assert opticnerve_deploy.dvfs_block() in script.replace("\r\n", "\n"), script
+        # and what it did this boot: once the flag says done and the manager it started runs, dvfsmgr.sh knows its
+        # guardian (under boot's own sh it did not: R-005 round 5)
+        rc, out = pi_ssh(f"rs cat {opticnerve_deploy.DVFS_BOOT} 2>/dev/null; "
+                         f"rs sh {opticnerve_deploy.DVFS}/bin/dvfsmgr.sh status")
+        if out.startswith("done") and "dvfsmgr.sh: running" in out:
+            assert "dvfsmgr.sh: guardian" in out, out
 
 
 def test_mouse_not_held_without_a_viewer(target):
