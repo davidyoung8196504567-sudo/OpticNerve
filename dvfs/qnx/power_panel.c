@@ -259,14 +259,31 @@ static int map(int v, int lo, int hi, int top, int bottom)
 static void graph(int x, int y, int w, int h)
 {
 	fill(x, y, w, h, 0x1b222c);
-	for (int k = 0; k <= 2; k++)
-		fill(x + 20, y + 20 + k * (h - 40) / 2, w - 40, 2, 0x2a3340);
-	/* the scales at the three grid lines, each in its line's colour: the clock's in blue, the temperature's in orange */
-	static const char *mhz_scale[3] = { "2400 MHz", "1950 MHz", "1500 MHz" }, *temp_scale[3] = { "80 C", "55 C", "30 C" };
+	/* the clock's scale runs from the manager's lowest level to its highest (2400 to 1500 MHz before its levels are
+	 * read); a line and a label in blue at each level, so that no rate the manager never sets is labelled */
+	int lo = 1500, hi = 2400;
+	if (nlevels > 0) {
+		lo = hi = mhz[0];
+		for (int i = 1; i < nlevels; i++) {
+			lo = mhz[i] < lo ? mhz[i] : lo;
+			hi = mhz[i] > hi ? mhz[i] : hi;
+		}
+		if (lo == hi) /* one level: a scale around it */
+			lo -= 100, hi += 100;
+	}
+	/* the temperature's three lines, 80, 55 and 30 C, labelled in orange beside the clock's labels */
+	static const char *temp_scale[3] = { "80 C", "55 C", "30 C" };
 	for (int k = 0; k <= 2; k++) {
-		int ly = y + 20 + k * (h - 40) / 2 + (k == 2 ? -30 : 8); /* below the line, the bottom one above it */
-		text(x + 30, ly, 3, mhz_scale[k], 0x3fa9f5);
-		text(x + 30 + text_width(3, "2400 MHz") + 30, ly, 3, temp_scale[k], 0xf5a623);
+		int gy = y + 20 + k * (h - 40) / 2;
+		fill(x + 20, gy, w - 40, 2, 0x2a3340);
+		text(x + 30 + text_width(3, "2400 MHz") + 30, gy + (k == 2 ? -30 : 8), 3, temp_scale[k], 0xf5a623);
+	}
+	for (int i = 0; i < (nlevels > 0 ? nlevels : 2); i++) {
+		int v = nlevels > 0 ? mhz[i] : (i ? lo : hi), gy = map(v, lo, hi, y + 20, y + h - 20);
+		char l[16];
+		snprintf(l, sizeof l, "%d MHz", v);
+		fill(x + 20, gy, w - 40, 2, 0x2a3340);
+		text(x + 30, gy + (v == lo ? -30 : 8), 3, l, 0x3fa9f5); /* below the line, the lowest one above it */
 	}
 	text(x + w - 420, y + 30, 3, "Clock", 0x3fa9f5);
 	text(x + w - 250, y + 30, 3, "Temperature", 0xf5a623);
@@ -279,7 +296,7 @@ static void graph(int x, int y, int w, int h)
 				continue;
 			}
 			int px = x + 20 + (HIST - nhist + i) * (w - 40) / (HIST - 1);
-			int py = s ? map(v, 30000, 80000, y + 20, y + h - 20) : map(v, 1500, 2400, y + 20, y + h - 20);
+			int py = s ? map(v, 30000, 80000, y + 20, y + h - 20) : map(v, lo, hi, y + 20, y + h - 20);
 			int a = prev < 0 ? py : prev, top = a < py ? a : py, bot = a < py ? py : a;
 			unsigned col = s ? 0xf5a623 : 0x3fa9f5;
 			if (prev >= 0)

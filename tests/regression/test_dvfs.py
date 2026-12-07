@@ -471,6 +471,16 @@ def test_power_panel_shows(dvfs, tmp_path):
     im = Image.open(png).convert("RGB")
     assert im.getpixel((1000, 100)) == (0x0a, 0x3d, 0x62), "no title bar: the panel is not on the screen"
     assert im.getpixel((80, im.height - 150)) == (0x3f, 0xa9, 0xf5), "the Auto button is not lit in Auto"
+    # the graph's clock scale: a grid line and a blue label at each of the manager's levels, and only those (the
+    # graph's place as power_panel.c draw() lays it out: TITLE_H 110, two rows of tiles and the loads above it)
+    top, bottom = 660 + 20, im.height - 190 - 20
+    lo, hi = min(LEVELS), max(LEVELS)
+    for v in LEVELS:
+        gy = bottom - (v - lo) * (bottom - top) // (hi - lo)
+        assert im.getpixel((85, gy)) == (0x2a, 0x33, 0x40), f"no grid line at {v} MHz (y {gy})"
+        ly = gy - 30 if v == lo else gy + 8
+        blue = [(x, y) for x in range(90, 260) for y in range(ly, ly + 24) if im.getpixel((x, y)) == (0x3f, 0xa9, 0xf5)]
+        assert blue, f"no label at {v} MHz (y {ly})"
 
 
 @pytest.mark.watched
