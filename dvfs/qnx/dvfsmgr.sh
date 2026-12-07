@@ -110,12 +110,21 @@ no_restore() {
     esac
 }
 # put PID FILE: a new file, or none (noclobber, which takes only a regular file that is not there); anything there
-# but root's regular file naming a live guardian is removed first, so that a guardian's file is never taken over
+# but root's regular file naming a live guardian (a symbolic link, also one that leads nowhere, a folder, a FIFO) is
+# removed first, so that a guardian's file is never taken over and nothing left there keeps a guardian from starting
 put() {
-    if [ -e "$2" ] && ! { [ -f "$2" ] && [ -O "$2" ] && is_guard "$(pid_in "$2")"; }; then
-        rm -f "$2"
+    if [ -h "$2" ] || { [ -e "$2" ] && ! { [ -f "$2" ] && [ -O "$2" ] && is_guard "$(pid_in "$2")"; }; }; then
+        rm -rf "$2"
     fi
     (set -C; echo "$1" >"$2") 2>/dev/null
+}
+
+# opts guard OPTIONS... / mgr_start guard OPTIONS...: the manager's options, printed / the manager started on them
+# in the background, its process ID in $!
+opts() { shift; echo "$*"; }
+mgr_start() {
+    shift
+    (trap - TERM; exec "$D/dvfsmgr-rpi5" "$@") &
 }
 
 # restore TRIES [-f|-] [on]: up to TRIES tries 5 s apart; with "on" (the guardian's only), then each 60 s until one is
@@ -154,15 +163,16 @@ start)
     waitfor /dev/dvfs_ext 5 && echo "dvfsmgr.sh: started" || { echo "dvfsmgr.sh: /dev/dvfs did not appear (see $LOG)"; exit 1; }
     ;;
 guard)
-    shift
+    # no shift here: ksh's shift at the top level rewrites the process's own arguments, which is_guard reads
+    # ("dvfsmgr.sh guard" read "dvfsmgr.sh dvfsmgr.sh", measured 2026-12-07); a function's shift does not
     trap '' HUP TERM # neither the end of the starting session nor a stray TERM ends the guardian (and its restore)
     # one guardian: a second start at the same time finds the file taken and starts nothing
     if ! put $$ $GUARD_PID || [ "$(pid_in $GUARD_PID)" != $$ ]; then
         echo "=== another guardian runs; not starting $(date -u)"
         exit 1
     fi
-    echo "=== start $(date -u) $*"
-    (trap - TERM; exec "$D/dvfsmgr-rpi5" "$@") & # the manager takes TERM (stop's); hangups stay ignored
+    echo "=== start $(date -u) $(opts "$@")"
+    mgr_start "$@" # the manager takes TERM (stop's); hangups stay ignored
     mgr=$!
     if ! put $mgr $MGR_PID; then
         kill -KILL $mgr

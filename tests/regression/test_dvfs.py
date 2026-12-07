@@ -240,6 +240,56 @@ def test_guardian_known_when_started_as_at_boot(dvfs):
         raise
 
 
+def test_start_status_stop_under_ksh(dvfs):
+    """DK: under the image's own sh (ksh, /proc/boot first in PATH, without DVFS_START_ENV) dvfsmgr.sh starts the
+    manager under a guardian it knows (status names it, and its arguments still read "dvfsmgr.sh guard OPTIONS": a
+    top-level shift in the guardian rewrote them, measured 2026-12-07) and stops it at 1500 MHz."""
+    levels = ",".join(map(str, LEVELS))
+    ksh = f"rs env -i PATH=/proc/boot:/system/bin sh -c 'cd /; sh {dvfs}/dvfsmgr.sh"
+    rc, out = ssh(f"rs sh {dvfs}/dvfsmgr.sh stop")
+    assert rc == 0 and "stopped;" in out, out
+    try:
+        rc, out = ssh(f"i=0; while [ $i -lt 20 ]; do {ksh} start -l {levels} < /dev/null' && break; i=$((i + 1)); "
+                      "sleep 2; done")
+        assert rc == 0 and "dvfsmgr.sh: started" in out, out
+        rc, st = ssh(f"{ksh} status'")
+        rc2, guard = ssh("rs pidin -p $(rs cat /dev/shmem/dvfsmgr-guard.pid) -f A")
+        assert rc == 0 and "dvfsmgr.sh: guardian" in st and f"{dvfs}/dvfsmgr.sh guard -l {levels}" in guard, \
+            st + guard
+        rc, out = ssh(f"{ksh} stop'")
+        assert rc == 0 and "stopped;" in out, out
+        assert firmware_hz() == 1500000000
+    except BaseException:
+        ssh("g=$(rs cat /dev/shmem/dvfsmgr-guard.pid 2>/dev/null) && [ -n \"$g\" ] && rs kill -9 $g")
+        ssh(f"rs sh {dvfs}/dvfsmgr.sh stop")
+        raise
+    finally:
+        start_again(dvfs)
+
+
+def test_put_clears_what_is_in_the_way(dvfs):
+    """DL (R-005 AI-02): put(), which records the guardian's and the manager's process IDs, takes the path whatever
+    is there (a symbolic link, also one that leads nowhere, a folder, a FIFO, a file naming no guardian), and keeps
+    the file of a live guardian. /dev/shmem itself allows no links, folders or FIFOs (measured 2026-12-07), so it runs
+    on dvfsmgr.sh's own functions in a folder of the test's; the owner there is the login user, as root is in
+    /dev/shmem."""
+    f = f"{dvfs}/put"
+    rc, out = ssh(
+        f"mkdir {f} && sed -n '1,/^case \"$1\" in/p' {dvfs}/dvfsmgr.sh | sed '$d' > {f}/fn.sh && cd {f} && "
+        "echo x > t; sh -c 'sleep 20; :' dvfsmgr.sh guard & g=$!; "
+        "for s in /proc/boot/sh /usr/bin/sh; do for p in l1 l2 d p o; do rm -rf w; case $p in "
+        "l1) ln -s t w ;; l2) ln -s nowhere w ;; d) mkdir w && echo y > w/y ;; p) mkfifo w ;; o) echo 999999 > w ;; "
+        "esac; $s -c '. ./fn.sh; put 4242 w' && [ -f w ] && [ ! -h w ] && read -r v < w && echo \"$s $p $v\"; done; "
+        "echo $g > w; $s -c '. ./fn.sh; put 4242 w' || echo \"$s live kept $(cat w)\"; done; "
+        "cat t; kill $g")
+    assert rc == 0, out
+    for s in ("/proc/boot/sh", "/usr/bin/sh"):
+        for p in ("l1", "l2", "d", "p", "o"):
+            assert f"{s} {p} 4242" in out, out
+        assert re.search(rf"^{s} live kept \d+$", out, re.M), out
+    assert out.splitlines()[-1].strip() == "x", out   # the link's target was not written through
+
+
 def test_refused_while_a_manager_runs(dvfs):
     """DM: with the manager running, the restore (-r, and dvfsmgr.sh restore) and a second start are refused, and
     the clock and the manager are left as they were (G-07, G-09)."""

@@ -160,6 +160,8 @@ int main(void)
     CHECK(dc_open(&s, 3, 300) == 0 && dc_set_mode(&s, 2, DC_SEMI) == 0 && dc_set_level(&s, 2, 1) == 0);
     dc_close(&s, 3);
     CHECK(s.mode == DC_SEMI && s.level == 1);
+    dc_text_ext(&s, buf, sizeof buf, 1);
+    CHECK(strstr(buf, "\nlevel 1\nsemi_level 1\n"));
     dc_close(&s, 2);
 
     /* DH10 (C-12) the cap's edges, the table's limits, a full client table, a stalled firmware's text */
@@ -197,7 +199,7 @@ int main(void)
     CHECK(strstr(buf, "Mode = Auto (0)") && strstr(buf, "sample 10") && strstr(buf, "* Level 1: 1500 MHz"));
     dc_text_ext(&s, buf, sizeof buf, 42);
     CHECK(strstr(buf, "manager_pid 42\n") && strstr(buf, "levels 2400,1500\n") && strstr(buf, "temp_mc 50000\n") &&
-          strstr(buf, "lowest_only none\n") && strstr(buf, "clients none\n"));
+          strstr(buf, "lowest_only none\n") && strstr(buf, "clients none\n") && strstr(buf, "semi_level -1\n"));
     CHECK(dc_text(&s, buf, 16) == 15 && buf[15] == 0); /* truncation stays inside the buffer */
 
     /* DH11 1500 MHz wanted and not reached: the fourth miss in a row ends; a set of another rate in between, a

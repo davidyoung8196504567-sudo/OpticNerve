@@ -320,6 +320,7 @@ int dc_text_ext(const dc_state *s, char *buf, int size, int mgr_pid)
             cpid = s->clients[i].pid;
     OUT("controller_pid %d\n", cpid);
     OUT("level %d\n", s->level);
+    OUT("semi_level %d\n", s->mode == DC_SEMI ? s->semi_level : -1); /* the controller's level, -1 in Auto */
     OUT("levels");
     for (int i = 0; i < s->nlevels; i++)
         OUT("%c%d", i ? ',' : ' ', s->mhz[i]);
