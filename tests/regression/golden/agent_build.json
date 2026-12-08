@@ -162,5 +162,14 @@
       "core_test": "cafe9ff0e92f3bfc0e786f0d881e4a9236a760437a2a8b2195f6cb6ee8bd8ecc",
       "launch_panel": "c870c981805fc831b25c87f0c793fd34ee9e8c44fc652408e7c75e298bde1f5a"
     }
+  },
+  "33fa3a5345781f8ea5041d33043b0b44b65f5d3e": {
+    "commit": "278bd5b",
+    "aarch64le": {
+      "opticnerve": "373fd840f9ffc6f287376030c01b515ad54ba5ca8255efdfd73d7b90c464e89f",
+      "demo_panel": "290360464a71d9e08ff43f5cc5b1ae127e7a70bed8f6a2f965d08a2ddf121d87",
+      "core_test": "cafe9ff0e92f3bfc0e786f0d881e4a9236a760437a2a8b2195f6cb6ee8bd8ecc",
+      "launch_panel": "617dcbc3ebe5fea5f364dd20f82636a719bc75a36f57177832531465cb0536f9"
+    }
   }
 }
