@@ -16,8 +16,8 @@
 //
 // The tests (IDs in private/docs/DESIGN_LAUNCHER.md):
 //   SU01 (connect to the agent), SU02 (the launcher panel in front with its tiles), SU03 (no app of the panel running)
-//   LP13 (a tile opens its app, the key chord closes it): Terminal, Readme, Demo Panel 1, the tiles that need no
-//        OpenGL
+//   LP13 (a tile opens its app, the key chord closes it): Terminal, Readme, Demo Panel 1, Power Panel 1, the tiles
+//        that need no OpenGL
 //   LP14 (an OpenGL tile opens its app, the key chord closes it): Developer Desktop, Gears, Maze; only with -gl, and
 //        N/A on a target without a GPU (/dev/dri/card0, which the QEMU guest's virtual display does not have)
 //   LP16 (the Power Panel 2 tile: used as a person would, closed by its X): Auto shown, 2400 MHz holds the clock
@@ -82,7 +82,7 @@ public class LauncherTest {
     static int fails, checks, nas;
     static String host;
 
-    static final String[] PLAIN = {"Terminal", "Readme", "Demo Panel 1"};
+    static final String[] PLAIN = {"Terminal", "Readme", "Demo Panel 1", "Power Panel 1"};
     static final String[] GL = {"Developer Desktop", "Gears", "Maze"};
 
     static void check(String test, String name, boolean ok, String detail) {
@@ -169,13 +169,15 @@ public class LauncherTest {
         ImageIO.write(img, "png", new File(out, name + ".png"));
     }
 
-    // Our panels' title bar at (1500, 30), and the demo panel's count box at (165, 285): the launcher panel has the
-    // title bar and not the count box (agent/demo/launch_panel.c, demo_panel.c).
-    static final int TITLE_BAR = 0x0a3d62, COUNT_BOX = 0x0f1720;
+    // Our panels' title bar at (1500, 30), the demo panel's count box at (165, 285), and the launcher's background at
+    // (30, 150): the launcher panel has the title bar and its background, and not the count box (agent/demo/
+    // launch_panel.c, demo_panel.c). Power Panel 1 (dvfs/qnx/power_panel.c) has the same title bar; its background
+    // there is 0x10141a.
+    static final int TITLE_BAR = 0x0a3d62, COUNT_BOX = 0x0f1720, LAUNCHER_BG = 0x1c2430;
 
     static boolean launcherInFront(BufferedImage img) {
         return img.getWidth() == 1920 && img.getHeight() == 1080 && (img.getRGB(1500, 30) & 0xffffff) == TITLE_BAR
-                && (img.getRGB(165, 285) & 0xffffff) != COUNT_BOX;
+                && (img.getRGB(165, 285) & 0xffffff) != COUNT_BOX && (img.getRGB(30, 150) & 0xffffff) == LAUNCHER_BG;
     }
 
     // The mean colour of a box of img, from every 4th pixel each way.
