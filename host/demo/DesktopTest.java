@@ -4,6 +4,9 @@
 // full screen, close the desktop. Each step prints PASS or FAIL; the exit status is the number of failures.
 //
 //   java -cp "tigervnc-java-oculix-2.0.4.jar;oculixapi-4.0.0-windows.jar" host/demo/DesktopTest.java HOST|- VNCPASSWORD|- [-hold=S] [-cols=N]
+//   java -cp oculixide-5.0.0-complete-win.jar host/demo/DesktopTest.java HOST|- VNCPASSWORD|- [-hold=S] [-cols=N]
+//   (the first: OculiX 4.0.0, configuration ON-VNC-1; the second, what we run since 2026-12-08: the jar of an OculiX
+//   5.0.0 development build alone, which carries the TigerVNC client inside)
 // A - for HOST or PASSWORD takes ON_HOST or ON_VNC_PASSWORD from the environment or the settings file
 // (host/tools/opticnerve.env.example); SSH goes to ON_SSH_HOST:ON_SSH_PORT (default HOST, port 22).
 //
