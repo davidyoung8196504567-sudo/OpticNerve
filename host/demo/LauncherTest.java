@@ -25,7 +25,9 @@
 //        ends; nothing of it left running
 //   LP17 (the Demo Panel 2 tile: the same): +1 three times, Lamp, typing, Reset, by OCR; closed by its X
 //   LP19 (the More Power tile: the same): opens as the tech car, M on the shifter holds a level, + steps it up,
-//        the Auto lane releases it, a hold left when the X closes it ends; nothing of it left running
+//        the Auto lane releases it; the car button gives the muscle car, slot 1 of its H gate holds a level, A
+//        releases it; a hold left when the X closes it ends; nothing of it left running
+//   The tiles run in the launcher's order, left to right and top to bottom: More Power, as the muscle car, last
 //        LP16, LP17 and LP19 are N/A where their tiles are not shown
 //   TD01 (the panel left as it was found: in front, nothing of it running, no new core dump)
 // For each tile: a click on it starts the app (the panel's state lists it, and the panel is no longer in front); the
@@ -84,6 +86,8 @@ public class LauncherTest {
 
     static final String[] PLAIN = {"Terminal", "Readme", "Demo Panel 1", "Power Panel 1"};
     static final String[] GL = {"Developer Desktop", "Gears", "Maze"};
+    static final String[] ORDER = {"Developer Desktop", "Terminal", "Readme", "Gears", "Maze",
+            "Demo Panel 1", "Demo Panel 2", "Power Panel 1", "Power Panel 2", "More Power"};
 
     static void check(String test, String name, boolean ok, String detail) {
         checks++;
@@ -442,26 +446,25 @@ public class LauncherTest {
         double[] launcher = mean(start, 0, 0, 1920, 1080);
 
         boolean gpu = !sh("test -e /dev/dri/card0 && echo gpu").trim().isEmpty();
-        for (String[] set : new String[][] {PLAIN, GL}) {
-            boolean isGl = set == GL;
-            String id = isGl ? "LP14 (an OpenGL tile opens its app, the key chord closes it)"
-                             : "LP13 (a tile opens its app, the key chord closes it)";
-            for (String name : set) {
-                if (only != null && !only.contains(name)) continue;
+        // The tiles in the launcher's order, left to right and top to bottom (David, 2026-12-08), so More Power is last
+        for (String name : ORDER) {
+            if (only != null && !only.contains(name)) continue;
+            boolean isGl = Arrays.asList(GL).contains(name);
+            if (isGl || Arrays.asList(PLAIN).contains(name)) {
+                String id = isGl ? "LP14 (an OpenGL tile opens its app, the key chord closes it)"
+                                 : "LP13 (a tile opens its app, the key chord closes it)";
                 if (isGl && !gl) { na(id, name, "not asked for (-gl)"); continue; }
                 if (isGl && !gpu) { na(id, name, "no GPU on this target (no /dev/dri/card0: the virtual display)"); continue; }
                 tile(id, name, where.get(name), launcher, isGl);
+                continue;
             }
-        }
-        String[][] panels = {{POWER, "LP16 (the power panel tile: used as a person would, closed by its X)"},
-                             {DEMO2, "LP17 (the second demo panel tile: used as a person would, closed by its X)"},
-                             {MORE, "LP19 (the More Power tile: used as a person would, closed by its X)"}};
-        for (String[] pn : panels) {
-            if (only != null && !only.contains(pn[0])) continue;
-            if (!where.containsKey(pn[0])) { na(pn[1], pn[0], "its tile is not shown (the panel is not installed)"); continue; }
-            if (pn[0].equals(POWER)) powerPanel(pn[1], where.get(pn[0]));
-            else if (pn[0].equals(MORE)) morePower(pn[1], where.get(pn[0]));
-            else demoPanel2(pn[1], where.get(pn[0]));
+            String id = name.equals(POWER) ? "LP16 (the power panel tile: used as a person would, closed by its X)"
+                    : name.equals(DEMO2) ? "LP17 (the second demo panel tile: used as a person would, closed by its X)"
+                    : "LP19 (the More Power tile: used as a person would, closed by its X)";
+            if (!where.containsKey(name)) { na(id, name, "its tile is not shown (the panel is not installed)"); continue; }
+            if (name.equals(POWER)) powerPanel(id, where.get(name));
+            else if (name.equals(MORE)) morePower(id, where.get(name));
+            else demoPanel2(id, where.get(name));
         }
     }
 
@@ -637,8 +640,26 @@ public class LauncherTest {
         boolean released = until(5, () -> ext("mode").equals("auto") && ext("controller_pid").equals("0"));
         check(id, MORE + ": the Auto lane releases the hold", released, "manager " + ext("mode") + ", controller " + ext("controller_pid"));
 
-        caption(MORE + ": M again, then closing by the X");
-        handClick(1620, 838);
+        caption(MORE + ": the muscle car");
+        handClick(925, 50);
+        boolean muscle = until(5, () -> px(960, 535) == 0x311c0e);
+        save(frame(), "More_Power_muscle");
+        check(id, MORE + ": the car button shows the muscle car", muscle, String.format("(960,535) %06x", px(960, 535)));
+
+        caption(MORE + ": slot 1 of the H gate");
+        handClick(1420, 765);
+        boolean held1 = until(5, () -> ext("mode").equals("semi") && !ext("controller_pid").equals("0"));
+        save(frame(), "More_Power_muscle_slot1");
+        check(id, MORE + ": slot 1 holds a level", held1, "manager " + ext("mode") + ", level " + ext("level")
+                + ", rate " + ext("rate_hz"));
+
+        caption(MORE + ": A on the H gate");
+        handClick(1750, 925);
+        boolean releasedA = until(5, () -> ext("mode").equals("auto") && ext("controller_pid").equals("0"));
+        check(id, MORE + ": A releases the hold", releasedA, "manager " + ext("mode") + ", controller " + ext("controller_pid"));
+
+        caption(MORE + ": slot 1 again, then closing the muscle car by the X");
+        handClick(1420, 765);
         until(5, () -> ext("mode").equals("semi"));
         closeByX(id, MORE, "sbengine|sb_dvfs_bridge|dvfs_hold -serve|morepower.sh");
         boolean auto = until(5, () -> ext("mode").equals("auto") && ext("controller_pid").equals("0"));
