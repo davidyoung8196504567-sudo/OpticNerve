@@ -654,7 +654,7 @@ public class LauncherTest {
                 + ", rate " + ext("rate_hz"));
 
         caption(MORE + ": A on the H gate");
-        handClick(1750, 925);
+        handClick(1420, 925);   // A, under 1st gear since 2026-12-08 (was the lower-right slot)
         boolean releasedA = until(5, () -> ext("mode").equals("auto") && ext("controller_pid").equals("0"));
         check(id, MORE + ": A releases the hold", releasedA, "manager " + ext("mode") + ", controller " + ext("controller_pid"));
 
