@@ -30,7 +30,7 @@ build/%/demo_panel: demo/demo_panel.c $(PANEL)
 
 build/%/launch_panel: demo/launch_panel.c $(PANEL)
 	mkdir -p $(dir $@)
-	$(QCC) -Vgcc_nto$* $(CFLAGS) -o $@ demo/launch_panel.c -lscreen -limg
+	$(QCC) -Vgcc_nto$* $(CFLAGS) -o $@ demo/launch_panel.c -lscreen -limg -lsocket
 
 clean:
 	rm -rf build

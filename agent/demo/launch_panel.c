@@ -50,6 +50,10 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <img/img.h>
 #include <screen/screen.h>
 
@@ -502,7 +506,7 @@ static void draw_keys(void)
 	} BOX[2] = {
 		{ "On The QNX Target Keyboard", 0x9fb3c8, { { "Alt", "Tab" }, { "Alt", "Hold Tab", "Del" } },
 		  { "Switch Apps", "Close The Selected App" } },
-		{ "From A VNC Viewer (OpticNerve)", 0x4cc9f0, { { "Hold Q", "Tap N" }, { "Hold Q", "N", "X" } },
+		{ "From A VNC Viewer", 0x4cc9f0, { { "Hold Q", "Tap N" }, { "Hold Q", "N", "X" } },
 		  { "Switch Apps", "Close The Selected App" } },
 	};
 	int w = (W - 240) / 2, y0 = H - KEYS_H;
@@ -528,10 +532,25 @@ static void draw_keys(void)
 }
 
 /* The VNC server this panel is seen through: our agent's own status (/dev/opticnerve: its version, port and logged-in
- * clients, one "slot N client" line each), read every 0.5 s with the apps, so that the title bar says plainly that
+ * clients, one "slot N client" line each) and the target's address, read every 0.5 s with the apps, so that the title bar says plainly that
  * the OpticNerve VNC server serves the screen (David, 2026-12-08). The image's vncserv may run as well, on its own port. */
 static char vnc_line[96], vnc_info[64]; /* its name and version; its port and viewers */
 static unsigned vnc_colour;
+
+/* The target's address: the first IPv4 address of an interface that is up and not the loopback, or "" for none. */
+static void own_address(char *a, size_t cap)
+{
+	struct ifaddrs *all, *i;
+	a[0] = 0;
+	if (getifaddrs(&all) != 0)
+		return;
+	for (i = all; i; i = i->ifa_next)
+		if (i->ifa_addr && i->ifa_addr->sa_family == AF_INET && (i->ifa_flags & IFF_UP) && !(i->ifa_flags & IFF_LOOPBACK)) {
+			inet_ntop(AF_INET, &((struct sockaddr_in *)(void *)i->ifa_addr)->sin_addr, a, (socklen_t)cap);
+			break;
+		}
+	freeifaddrs(all);
+}
 
 static int poll_vnc(void)
 {
@@ -552,7 +571,10 @@ static int poll_vnc(void)
 				clients++;
 		}
 		snprintf(line, sizeof line, "OpticNerve VNC Server %s", version);
-		snprintf(info, sizeof info, "Port %d - %d Viewer%s", port, clients, clients == 1 ? "" : "s");
+		char addr[INET_ADDRSTRLEN];
+		own_address(addr, sizeof addr);
+		snprintf(info, sizeof info, "%s%sPort %d - %d Viewer%s", addr, addr[0] ? " - " : "", port, clients,
+			 clients == 1 ? "" : "s");
 		colour = 0x3ecf8e;
 	} else
 		snprintf(line, sizeof line, "OpticNerve VNC Server Not Running");
