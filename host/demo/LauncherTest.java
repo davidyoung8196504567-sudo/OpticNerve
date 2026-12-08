@@ -34,9 +34,11 @@ import java.awt.image.BufferedImage;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import javax.imageio.ImageIO;
 import org.sikuli.vnc.VNCScreen;
 
@@ -349,11 +351,17 @@ public class LauncherTest {
         return launcherInFront(frame());
     }
 
-    // Ends whatever the panel started that still runs (their process groups), as launch_panel.sh stop -apps does.
+    // The process groups of the panel's apps already running at the setup (SU03): someone's, never ended by the test.
+    static final Set<String> found = new HashSet<>();
+    static boolean foundFront = true;
+
+    // Ends whatever the panel started that still runs (their process groups), as launch_panel.sh stop -apps does;
+    // not the apps the setup found running.
     static String endApps() throws Exception {
         StringBuilder ended = new StringBuilder();
         for (Map.Entry<String, List<String>> e : running().entrySet())
             for (String g : e.getValue()) {
+                if (found.contains(g)) continue;
                 sh("rs sh -c 'kill -s TERM -- -" + g + "'");
                 ended.append(ended.length() > 0 ? ", " : "").append(e.getKey());
             }
@@ -419,6 +427,8 @@ public class LauncherTest {
         check("SU02", "(the launcher panel in front with its tiles)", front && missing.isEmpty(),
                 (front ? "in front" : "NOT in front") + ", " + where.size() + " tiles" + (missing.isEmpty() ? "" : ", missing " + missing));
         Map<String, List<String>> was = running();
+        for (List<String> g : was.values()) found.addAll(g);
+        foundFront = front;
         check("SU03", "(no app of the panel running)", was.isEmpty(), was.isEmpty() ? "none" : "running: " + was.keySet());
         if (!front || !missing.isEmpty() || !was.isEmpty()) {
             System.out.println("     setup failed: the tile tests are skipped");
@@ -659,17 +669,20 @@ public class LauncherTest {
         closeByX(id, DEMO2, "sbengine|dpanel.sh");
     }
 
-    // TD01: whatever is left of the panel's apps is ended, the panel brought to the front; no new core dump.
+    // TD01: whatever is left of the panel's apps is ended, the panel brought to the front; no new core dump. Apps the
+    // setup found running are left running, and the panel is not raised over them (a failed SU02 or SU03 skips the
+    // tests, so nothing of the test's own is left either).
     static void teardown() throws Exception {
         if (!connected) return;
         caption("Teardown: the launcher panel in front, nothing of it running");
         String ended = endApps();
-        boolean back = launcherToFront();
+        boolean back = found.isEmpty() && foundFront ? launcherToFront() : true;
         List<String> d = dumps();
         if (dumpsBefore != null) d.removeAll(dumpsBefore);
         check("TD01", "(the panel left as it was found)", ended.isEmpty() && back && d.isEmpty(),
                 (ended.isEmpty() ? "nothing left running" : "ENDED over SSH: " + ended) + ", "
-                        + (back ? "panel in front" : "panel NOT in front") + ", "
+                        + (!found.isEmpty() || !foundFront ? "left as found (" + found.size() + " app groups kept)"
+                                : back ? "panel in front" : "panel NOT in front") + ", "
                         + (d.isEmpty() ? "no new core dump" : "new core dumps " + d));
     }
 
