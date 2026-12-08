@@ -146,7 +146,7 @@ def dvfs(target, dvfs_build):
     pending = dvfs_boot_pending()
     if pending:
         pytest.skip(pending)
-    if procs("power_panel"):
+    if procs("power_panel", "sbengine"):   # ours, or the sbpanel tile's engine
         pytest.skip("a power panel is already running on the target")
     if procs("dvfs_hold"):
         pytest.skip("a DVFS client (dvfs_hold) is running on the target")
@@ -481,6 +481,37 @@ def test_power_panel_shows(dvfs, tmp_path):
         ly = gy - 30 if v == lo else gy + 8
         blue = [(x, y) for x in range(90, 260) for y in range(ly, ly + 24) if im.getpixel((x, y)) == (0x3f, 0xa9, 0xf5)]
         assert blue, f"no label at {v} MHz (y {ly})"
+
+
+def test_power_panel_while_the_boot_start_is_pending(dvfs, tmp_path):
+    """PP (David, 2026-12-07): with no manager, the panel says it is starting while this boot's start is pending (the
+    flag of opticnerve_deploy.py boot on -dvfs reads pending: amber "DVFS Manager Starting"), and "No DVFS Manager"
+    in red otherwise. The flag's content is put back, and the manager started again."""
+    from PIL import Image
+    flag = "/dev/shmem/opticnerve-dvfs-boot"
+    rc, was = ssh(f"rs sh -c 'cat {flag} 2>/dev/null || echo none'")
+    was = was.strip().splitlines()[-1] if was.strip() else "none"
+    assert was in ("done", "marked", "none"), f"the boot start is not settled: {was}"
+    rc, out = ssh(f"rs sh {dvfs}/dvfsmgr.sh stop")
+    assert rc == 0 and "stopped;" in out, out
+
+    def shot(name):
+        ssh(f"cd {dvfs} && (nohup ./power_panel 8 > pp.log 2>&1 < /dev/null &) > /dev/null 2>&1 < /dev/null; sleep 3")
+        png = tmp_path / name
+        rc, out = run([sys.executable, str(TOOLS / "vnc_snapshot.py"), "-", "-", str(png)], timeout=60)
+        ssh("slay -f power_panel >/dev/null 2>&1")
+        assert rc == 0, out
+        im = Image.open(png).convert("RGB")
+        return {im.getpixel((x, y)) for x in range(60, 700, 2) for y in range(200, 300, 2)}
+
+    try:
+        ssh(f"rs sh -c 'echo pending > {flag}'")
+        assert (0xf5, 0xa6, 0x23) in shot("pending.png"), "no amber Starting text while the start is pending"
+        ssh(f"rs sh -c 'echo done > {flag}'")
+        assert (0xe5, 0x48, 0x4d) in shot("done.png"), "no red No DVFS Manager text once the start is done"
+    finally:
+        ssh(f"rs sh -c 'rm -f {flag}'" if was == "none" else f"rs sh -c 'echo {was} > {flag}'")
+        start_again(dvfs)
 
 
 @pytest.mark.watched

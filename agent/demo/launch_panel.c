@@ -15,8 +15,10 @@
  * used. Tiles are laid out by row and order, at most 5 to a line. Three extra tiles of ours are added when their
  * programs are on the target (-noextra: not): the OpticNerve demo panel (agent/demo/demo_panel.c, from
  * /data/home/qnxuser, as the user qnxuser through sudo, without its pointer marker and with no time limit) and the
- * power panel (dvfs/qnx/power_panel.c, from /data/opticnerve/dvfs/bin, as qnxuser through sudo; shown when the DVFS
- * manager, dvfsmgr-rpi5, is installed beside it, and it needs the manager running) at the end of row 1, and GTK4 Widget Factory at the end of row 2. The OpticNerve mark (the logo's eye and
+ * power panel (since 2026-12-08, David: the panel at /data/opticnerve/sbpanel/sbpanel.sh, root's, which
+ * starts its engine and its bridge to the DVFS manager; as qnxuser through sudo; shown when it and the DVFS manager,
+ * dvfsmgr-rpi5, are installed, and it needs the manager running; dvfs/qnx/power_panel.c stays installed for the
+ * tests and as the way back) at the end of row 1, and GTK4 Widget Factory at the end of row 2. The OpticNerve mark (the logo's eye and
  * circuit traces, agent/demo/opticnerve_mark.png cut from docs/brand/opticnerve-logo-transparent.png, installed with
  * the panel in /data/opticnerve/share/) is the demo panel's icon and stands at the left of the title bar; the power
  * panel's icon is agent/demo/power_panel_icon.png (a bolt in the style of the image's icons), installed beside it.
@@ -107,10 +109,13 @@ static char *const APP_ENV[] = { "PATH=/proc/boot:/system/bin", "ALSA_CONFIG_PAT
 static const struct { const char *name, *exec, *icon, *program, *program2, *program3; int row; } EXTRA[] = {
 	{ "OpticNerve Demo Panel", "/usr/bin/sudo -u qnxuser /data/home/qnxuser/demo_panel -nomarker",
 	  MARK, "/data/home/qnxuser/demo_panel", "/usr/bin/sudo", NULL, 1 },
-	{ "OpticNerve Power Panel", "/usr/bin/sudo -u qnxuser /data/opticnerve/dvfs/bin/power_panel",
-	  POWER_ICON, "/data/opticnerve/dvfs/bin/power_panel", "/usr/bin/sudo", "/data/opticnerve/dvfs/bin/dvfsmgr-rpi5", 1 },
+	{ "OpticNerve Power Panel", "/usr/bin/sudo -u qnxuser /data/opticnerve/sbpanel/sbpanel.sh",
+	  POWER_ICON, "/data/opticnerve/sbpanel/sbpanel.sh", "/usr/bin/sudo", "/data/opticnerve/dvfs/bin/dvfsmgr-rpi5", 1 },
 	{ "Widget Factory", "GDK_BACKEND=qnx GSK_RENDERER=cairo /usr/bin/gtk4-widget-factory",
 	  "/usr/share/icons/qnx/cube_large_coral.png", "/usr/bin/gtk4-widget-factory", NULL, NULL, 2 },
+	/* a second demo panel, root's, beside the first for comparison (David, 2026-12-08) */
+	{ "OpticNerve Demo Panel 2", "/usr/bin/sudo -u qnxuser /data/opticnerve/dpanel/dpanel.sh -nomarker",
+	  MARK, "/data/opticnerve/dpanel/dpanel.sh", "/usr/bin/sudo", NULL, 2 },
 };
 
 static double now_s(void)

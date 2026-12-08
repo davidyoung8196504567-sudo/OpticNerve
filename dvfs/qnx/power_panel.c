@@ -320,8 +320,22 @@ static void draw(void)
 		fill(x0 + 39 - d - 1, y0 + d - 1, 4, 4, close_pressed ? 0xe81123 : 0xffffff);
 	}
 	if (!have_status) {
-		text(60, 200, 10, "No DVFS Manager", 0xe5484d);
-		text(60, 320, 5, "Start it with: dvfsmgr.sh start", 0x8a96a6);
+		/* this boot's start of the manager still to come (opticnerve_deploy.py boot on -dvfs: about 2 min after boot,
+		 * its flag says pending until then): not a missing manager */
+		char f[16] = { 0 };
+		int fd = open("/dev/shmem/opticnerve-dvfs-boot", O_RDONLY | O_CLOEXEC);
+		if (fd >= 0) {
+			if (read(fd, f, sizeof f - 1) < 0)
+				f[0] = 0;
+			close(fd);
+		}
+		if (!strncmp(f, "pending", 7)) {
+			text(60, 200, 10, "DVFS Manager Starting", 0xf5a623);
+			text(60, 320, 5, "It Starts About 2 Min After Boot", 0x8a96a6);
+		} else {
+			text(60, 200, 10, "No DVFS Manager", 0xe5484d);
+			text(60, 320, 5, "Start it with: dvfsmgr.sh start", 0x8a96a6);
+		}
 		return;
 	}
 	snprintf(v, sizeof v, "Sample %d", sample);
