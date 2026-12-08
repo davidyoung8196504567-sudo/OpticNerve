@@ -527,6 +527,42 @@ static void draw_keys(void)
 	}
 }
 
+/* The VNC server this panel is seen through: our agent's own status (/dev/opticnerve: its version, port and logged-in
+ * clients, one "slot N client" line each), read every 0.5 s with the apps, so that the title bar says plainly that
+ * the OpticNerve VNC server serves the screen (David, 2026-12-08). The image's vncserv may run as well, on its own port. */
+static char vnc_line[96], vnc_info[64]; /* its name and version; its port and viewers */
+static unsigned vnc_colour;
+
+static int poll_vnc(void)
+{
+	char b[4096], version[32] = "", line[96], info[64] = "";
+	int port = 0, clients = 0, fd = open("/dev/opticnerve", O_RDONLY | O_CLOEXEC);
+	ssize_t n = fd >= 0 ? read(fd, b, sizeof b - 1) : -1;
+	if (fd >= 0)
+		close(fd);
+	unsigned colour = 0xe5484d;
+	if (n > 0) {
+		b[n] = 0;
+		for (char *l = strtok(b, "\n"); l; l = strtok(NULL, "\n")) {
+			if (!strncmp(l, "version ", 8))
+				snprintf(version, sizeof version, "%s", l + 8);
+			else if (!strncmp(l, "port ", 5))
+				port = atoi(l + 5);
+			else if (!strncmp(l, "slot ", 5) && strstr(l, " client "))
+				clients++;
+		}
+		snprintf(line, sizeof line, "OpticNerve VNC Server %s", version);
+		snprintf(info, sizeof info, "Port %d - %d Viewer%s", port, clients, clients == 1 ? "" : "s");
+		colour = 0x3ecf8e;
+	} else
+		snprintf(line, sizeof line, "OpticNerve VNC Server Not Running");
+	int changed = strcmp(line, vnc_line) != 0 || strcmp(info, vnc_info) != 0 || colour != vnc_colour;
+	snprintf(vnc_line, sizeof vnc_line, "%s", line);
+	snprintf(vnc_info, sizeof vnc_info, "%s", info);
+	vnc_colour = colour;
+	return changed;
+}
+
 static void draw(void)
 {
 	fill(0, 0, W, H, 0x1c2430); /* tests/regression/test_target.py front_panel() reads this background */
@@ -534,6 +570,12 @@ static void draw(void)
 	if (mark) /* the mark at the left, the title after it */
 		blit(mark, mark_w, mark_h, 30, (TITLE_H - mark_h) / 2);
 	text(mark ? 30 + mark_w + 30 : 60, 27, 8, "OpticNerve Launcher", 0xffffff);
+	/* two lines right-aligned before the close X, beside the title; below y 30, where the tests read the title bar's colour at
+	 * (1500, 30) (tests/regression/test_target.py, host/demo/LauncherTest.java) */
+	if (vnc_line[0])
+		text(CLOSE_X - 40 - text_width(3, vnc_line), 38, 3, vnc_line, vnc_colour);
+	if (vnc_info[0])
+		text(CLOSE_X - 40 - text_width(3, vnc_info), 72, 3, vnc_info, vnc_colour);
 	if (lit == -2)
 		fill(CLOSE_X, 0, TITLE_H, TITLE_H, 0xe81123);
 	for (int d = 0; d < 40; d++) { /* the X, as the demo panel's */
@@ -801,6 +843,8 @@ int main(int argc, char **argv)
 			need_up = 1; /* the panel may be in front again, maybe with a button held: wait for it to come up */
 			pressed = lit = -1;
 		}
+		if (poll_vnc())
+			changed = 1;
 		if (screen_get_event(ctx, ev, 500000000) != 0) { /* wakes every 0.5 s to look at the apps */
 			if (errno == EINTR)
 				continue;

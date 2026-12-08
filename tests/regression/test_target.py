@@ -698,6 +698,26 @@ POWER_BACKGROUND = (0x1a, 0x14, 0x10)   # B, G, R of the power panel's backgroun
 DEMO_COUNT_BOX = (0x20, 0x17, 0x0f)   # B, G, R of the demo panel's count box at (165, 285); the same title bar
 
 
+VNC_LINE = (0x8e, 0xcf, 0x3e)   # B, G, R of the launcher's "OpticNerve VNC Server" lines (green: the agent answers)
+
+
+def test_launch_panel_names_the_vnc_server(target):
+    """ON-AG-003, LP18 (David, 2026-12-08): the launcher panel's title bar says, in green, that the OpticNerve VNC
+    server serves the screen: its name and version, and its port and viewers, from the agent's /dev/opticnerve, two
+    lines right of the title. Read through the agent; skips when the launcher panel is not in front."""
+    if not launch_panel_installed():
+        pytest.skip("no launcher panel on the target")
+    if front_panel(target) != "launcher":
+        pytest.skip("the launcher panel is not in front")
+    c = Client(target, [0])
+    c.request(0)
+    assert c.update(10), "no frame"
+    rows = {y: sum(c.pixel(x, y) == VNC_LINE for x in range(1300, 1780)) for y in range(30, 105)}
+    c.s.close()
+    first, second = sum(rows[y] for y in range(38, 68)), sum(rows[y] for y in range(72, 102))
+    assert first > 20 and second > 20, f"no green server lines in the title bar ({first} and {second} pixels)"
+
+
 def front_panel(target):
     """Which of our panels is in front: "launcher", "demo", "power" or None (all have the same title bar)."""
     c = Client(target, [0])
