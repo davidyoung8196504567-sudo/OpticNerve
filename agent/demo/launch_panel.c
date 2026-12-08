@@ -12,16 +12,18 @@
  *
  * DIR (default /system/etc/desktop_files) holds desktop.conf, whose [Launcher] groups name a .desktop file each
  * (DesktopFileName) and its place (Row, Order). Of a .desktop file, the [Desktop Entry] group's Name, Exec and Icon are
- * used. Tiles are laid out by row and order, at most 5 to a line. Three extra tiles of ours are added when their
- * programs are on the target (-noextra: not): the OpticNerve demo panel (agent/demo/demo_panel.c, from
- * /data/home/qnxuser, as the user qnxuser through sudo, without its pointer marker and with no time limit) and the
- * power panel (since 2026-12-08, David: the panel at /data/opticnerve/sbpanel/sbpanel.sh, root's, which
- * starts its engine and its bridge to the DVFS manager; as qnxuser through sudo; shown when it and the DVFS manager,
- * dvfsmgr-rpi5, are installed, and it needs the manager running; dvfs/qnx/power_panel.c stays installed for the
- * tests and as the way back) at the end of row 1, and GTK4 Widget Factory at the end of row 2. The OpticNerve mark (the logo's eye and
- * circuit traces, agent/demo/opticnerve_mark.png cut from docs/brand/opticnerve-logo-transparent.png, installed with
- * the panel in /data/opticnerve/share/) is the demo panel's icon and stands at the left of the title bar; the power
- * panel's icon is agent/demo/power_panel_icon.png (a bolt in the style of the image's icons), installed beside it.
+ * used. Tiles are laid out by row and order, at most 5 to a line. Our layout (David, 2026-12-08; -noextra: the
+ * configuration as it is): row 1, "QNX Apps", the image's apps, with Gears and Maze moved up from its row 2 and GTK4Demo
+ * left out (it and Widget Factory are on the Developer Desktop); row 2, "OpticNerve Apps", our four panels, each shown
+ * when its programs are on the target, all as the user qnxuser through sudo: Demo Panel 1 (agent/demo/demo_panel.c,
+ * from /data/home/qnxuser, without its pointer marker and with no time limit), Demo Panel 2 (the panel at
+ * /data/opticnerve/dpanel/dpanel.sh, root's), Power Panel 1 (dvfs/qnx/power_panel.c, from /data/opticnerve/dvfs/bin)
+ * and Power Panel 2 (the panel at /data/opticnerve/sbpanel/sbpanel.sh, root's, which starts its engine and its bridge
+ * to the DVFS manager); the power panels need the DVFS manager, dvfsmgr-rpi5, installed, and running to show it. The
+ * OpticNerve mark (the logo's eye and circuit traces, agent/demo/opticnerve_mark.png cut from
+ * docs/brand/opticnerve-logo-transparent.png, installed with the panel in /data/opticnerve/share/) is the demo panels'
+ * icon and stands at the left of the title bar; the power panels' icon is agent/demo/power_panel_icon.png (a bolt in
+ * the style of the image's icons, in the panels' blue as the mark is blue: our tiles are blue), installed beside it.
  *
  * Clicks act as the close X of the demo panel: a press must start on a tile, the tile is highlighted while the
  * pointer is on it with the button held, and only a release on it starts the app. An app is started with
@@ -109,18 +111,21 @@ static char *const APP_ENV[] = { "PATH=/proc/boot:/system/bin", "ALSA_CONFIG_PAT
 	"MM_INIT=/usr/lib/dll/mmedia", "OMXIL_COMPONENT_PATH=/usr/lib/dll/omxil", "PCI_HW_CONFIG_FILE=/proc/boot/pci_hw.cfg",
 	"VIMRUNTIME=/usr/share/vim/vim91", NULL };
 
-/* Our extra tiles: each shown when its programs are there. */
+/* Our extra tiles, row 2 in this order: each shown when its programs are there. */
 static const struct { const char *name, *exec, *icon, *program, *program2, *program3; int row; } EXTRA[] = {
-	{ "OpticNerve Demo Panel", "/usr/bin/sudo -u qnxuser /data/home/qnxuser/demo_panel -nomarker",
-	  MARK, "/data/home/qnxuser/demo_panel", "/usr/bin/sudo", NULL, 1 },
-	{ "OpticNerve Power Panel", "/usr/bin/sudo -u qnxuser /data/opticnerve/sbpanel/sbpanel.sh",
-	  POWER_ICON, "/data/opticnerve/sbpanel/sbpanel.sh", "/usr/bin/sudo", "/data/opticnerve/dvfs/bin/dvfsmgr-rpi5", 1 },
-	{ "Widget Factory", "GDK_BACKEND=qnx GSK_RENDERER=cairo /usr/bin/gtk4-widget-factory",
-	  "/usr/share/icons/qnx/cube_large_coral.png", "/usr/bin/gtk4-widget-factory", NULL, NULL, 2 },
-	/* a second demo panel, root's, beside the first for comparison (David, 2026-12-08) */
-	{ "OpticNerve Demo Panel 2", "/usr/bin/sudo -u qnxuser /data/opticnerve/dpanel/dpanel.sh -nomarker",
+	{ "Demo Panel 1", "/usr/bin/sudo -u qnxuser /data/home/qnxuser/demo_panel -nomarker",
+	  MARK, "/data/home/qnxuser/demo_panel", "/usr/bin/sudo", NULL, 2 },
+	{ "Demo Panel 2", "/usr/bin/sudo -u qnxuser /data/opticnerve/dpanel/dpanel.sh -nomarker",
 	  MARK, "/data/opticnerve/dpanel/dpanel.sh", "/usr/bin/sudo", NULL, 2 },
+	{ "Power Panel 1", "/usr/bin/sudo -u qnxuser /data/opticnerve/dvfs/bin/power_panel",
+	  POWER_ICON, "/data/opticnerve/dvfs/bin/power_panel", "/usr/bin/sudo", "/data/opticnerve/dvfs/bin/dvfsmgr-rpi5", 2 },
+	{ "Power Panel 2", "/usr/bin/sudo -u qnxuser /data/opticnerve/sbpanel/sbpanel.sh",
+	  POWER_ICON, "/data/opticnerve/sbpanel/sbpanel.sh", "/usr/bin/sudo", "/data/opticnerve/dvfs/bin/dvfsmgr-rpi5", 2 },
 };
+
+/* The image's tiles moved in our layout: to another row, or (row 0) left out. */
+static const struct { const char *name; int row; } PLACE[] = { { "Gears", 1 }, { "Maze", 1 }, { "GTK4Demo", 0 } };
+static int our_layout; /* the extras and PLACE apply (not -noextra) */
 
 static double now_s(void)
 {
@@ -262,7 +267,11 @@ static void end_group(const char *file, int row, int order)
 	if (read_desktop(path, &t) == 0) {
 		t.row = row;
 		t.order = order;
-		add_tile(&t);
+		for (size_t i = 0; our_layout && i < sizeof(PLACE) / sizeof(PLACE[0]); i++)
+			if (!strcmp(t.name, PLACE[i].name))
+				t.row = PLACE[i].row;
+		if (t.row > 0)
+			add_tile(&t);
 	}
 }
 
@@ -280,6 +289,7 @@ static void read_conf(int extra)
 {
 	char path[512], line[LINE_LEN], file[256] = "", *k, *v;
 	int r, in_launcher = 0, row = 1, order = 0;
+	our_layout = extra;
 	snprintf(path, sizeof(path), "%s/desktop.conf", conf_dir);
 	FILE *f = fopen(path, "r");
 	if (!f)
@@ -611,7 +621,7 @@ static void draw(void)
 		if (t->y < 0)
 			continue;
 		if (t->row != last_row) {
-			const char *h = t->row == 1 ? "QNX Apps" : "QNX Sample Applications";
+			const char *h = t->row == 1 ? "QNX Apps" : "OpticNerve Apps";
 			text((W - text_width(5, h)) / 2, t->y - 50, 5, h, 0x9fb3c8);
 			last_row = t->row;
 		}

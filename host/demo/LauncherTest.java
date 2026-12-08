@@ -13,14 +13,14 @@
 //
 // The tests (IDs in private/docs/DESIGN_LAUNCHER.md):
 //   SU01 (connect to the agent), SU02 (the launcher panel in front with its tiles), SU03 (no app of the panel running)
-//   LP13 (a tile opens its app, the key chord closes it): Terminal, Readme, OpticNerve Demo Panel, GTK4Demo, Widget
-//        Factory, the tiles that need no OpenGL
+//   LP13 (a tile opens its app, the key chord closes it): Terminal, Readme, Demo Panel 1, the tiles that need no
+//        OpenGL
 //   LP14 (an OpenGL tile opens its app, the key chord closes it): Developer Desktop, Gears, Maze; only with -gl, and
 //        N/A on a target without a GPU (/dev/dri/card0, which the QEMU guest's virtual display does not have)
-//   LP16 (the power panel tile: used as a person would, closed by its X): Auto shown, 2400 MHz holds the clock
+//   LP16 (the Power Panel 2 tile: used as a person would, closed by its X): Auto shown, 2400 MHz holds the clock
 //        (the manager's /dev/dvfs_ext over SSH, and the screen), Auto releases it, a hold left when the X closes it
 //        ends; nothing of it left running
-//   LP17 (the second demo panel tile: the same): +1 three times, Lamp, typing, Reset, by OCR; closed by its X
+//   LP17 (the Demo Panel 2 tile: the same): +1 three times, Lamp, typing, Reset, by OCR; closed by its X
 //        LP16 and LP17 are N/A where their tiles are not shown
 //   TD01 (the panel left as it was found: in front, nothing of it running, no new core dump)
 // For each tile: a click on it starts the app (the panel's state lists it, and the panel is no longer in front); the
@@ -75,7 +75,7 @@ public class LauncherTest {
     static int fails, checks, nas;
     static String host;
 
-    static final String[] PLAIN = {"Terminal", "Readme", "OpticNerve Demo Panel", "GTK4Demo", "Widget Factory"};
+    static final String[] PLAIN = {"Terminal", "Readme", "Demo Panel 1"};
     static final String[] GL = {"Developer Desktop", "Gears", "Maze"};
 
     static void check(String test, String name, boolean ok, String detail) {
@@ -500,7 +500,7 @@ public class LauncherTest {
     // same), each when its tile is shown. Their layouts (1920x1080: buttons, OCR regions, fixed pixels) are the ones
     // the session that made the panels measured, 2026-12-08. A step's state is polled every 0.5 s for up to 5 s: the
     // panel shows a change on its next status sample, about 1 s apart.
-    static final String POWER = "OpticNerve Power Panel", DEMO2 = "OpticNerve Demo Panel 2";
+    static final String POWER = "Power Panel 2", DEMO2 = "Demo Panel 2";
     static final int LIT = 0x3fa9f5;   // the power panel's active button, inside its face (not on its label)
 
     interface Cond { boolean ok() throws Exception; }

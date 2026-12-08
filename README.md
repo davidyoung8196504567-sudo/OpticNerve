@@ -199,14 +199,16 @@ java -cp "tigervnc-java-oculix-2.0.4.jar;oculixapi-4.0.0-windows.jar" host/demo/
 java -cp oculixapi-5.0.0-complete-win.jar host/demo/DemoTest.java <Pi address> "$ON_VNC_PASSWORD" demo-out   # 5.0.0 development build, same options
 ```
 
-`agent/demo/launch_panel.c` is the launcher panel: a full-screen panel with a tile for each app of the quick-start
-image's launcher configuration (Developer Desktop, Terminal, Readme, GTK4 Demo, Gears, Maze), one for our demo panel
-(`/data/home/qnxuser/demo_panel`, as the user qnxuser, without its pointer marker and with no time limit; each click
-starts another; its icon is the OpticNerve mark, the logo's eye and circuit traces, which also stands in the panel's title bar; it
-is installed with the panel in `/data/opticnerve/share/`), one for our power panel (`dvfs/qnx/power_panel.c`, from
-`/data/opticnerve/dvfs/bin`, as qnxuser, shown when the DVFS manager is installed there; its icon is a bolt, installed
-beside the mark)
-and one for GTK4 Widget Factory. A click on a tile, from a viewer or a test, starts that app, as often as needed; Alt+Tab switches between
+`agent/demo/launch_panel.c` is the launcher panel: a full-screen panel whose title bar names the VNC server serving
+the screen (the OpticNerve agent's version, the target's address, port and viewers), with two rows of tiles. "QNX
+Apps": Developer Desktop, Terminal, Readme, Gears and Maze from the quick-start image's launcher configuration (its
+GTK4 Demo is left out: it and GTK4 Widget Factory are on the Developer Desktop). "OpticNerve Apps": Demo Panel 1, our
+demo panel (`/data/home/qnxuser/demo_panel`, without its pointer marker and with no time limit; each click starts
+another), Demo Panel 2 (`/data/opticnerve/dpanel/dpanel.sh`), Power Panel 1, our power panel
+(`dvfs/qnx/power_panel.c`, from `/data/opticnerve/dvfs/bin`) and Power Panel 2 (`/data/opticnerve/sbpanel/sbpanel.sh`),
+each as the user qnxuser and shown when it is installed (the power panels also need the DVFS manager). Our tiles'
+icons are blue: the OpticNerve mark, the logo's eye and circuit traces, which also stands in the panel's title bar, and
+a bolt, both installed with the panel in `/data/opticnerve/share/`. A click on a tile, from a viewer or a test, starts that app, as often as needed; Alt+Tab switches between
 the apps and the panel, and Alt+Tab+Del with Tab held closes the app selected. A viewer on a laptop keeps Alt+Tab for
 the laptop, so from a viewer the agent's key chord stands in for them: hold Q and tap N to switch (each N one step;
 the selected app comes to the front when Q is let go), and hold Q and N, then press X to close the selected app. Q must

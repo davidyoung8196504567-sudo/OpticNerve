@@ -546,19 +546,18 @@ def test_demo_panel_close_x(target):
 LAUNCH = "/data/opticnerve/bin/launch_panel"
 DVFS_SH = "/data/opticnerve/dvfs/bin/dvfsmgr.sh"
 SBPANEL = "/data/opticnerve/sbpanel/sbpanel.sh"   # the power panel tile's app since 2026-12-08
-LAUNCH_TILES = ["Developer Desktop", "Terminal", "Readme", "OpticNerve Demo Panel", "OpticNerve Power Panel", "GTK4Demo",
-                "Gears", "Maze", "Widget Factory", "OpticNerve Demo Panel 2"]
+LAUNCH_TILES = ["Developer Desktop", "Terminal", "Readme", "Gears", "Maze",   # row 1, QNX Apps
+                "Demo Panel 1", "Demo Panel 2", "Power Panel 1", "Power Panel 2"]  # row 2, OpticNerve Apps
 
 
 def launch_tiles_expected():
-    """LAUNCH_TILES, without the demo panel's or the power panel's tile where the target does not have that panel (or
-    has no sudo, or for the power panel no DVFS manager)."""
-    rc, _ = pi_ssh("test -x /data/home/qnxuser/demo_panel && test -x /usr/bin/sudo")
-    rp, _ = pi_ssh(f"test -x {SBPANEL} && test -x /data/opticnerve/dvfs/bin/dvfsmgr-rpi5 && test -x /usr/bin/sudo")
-    rd, _ = pi_ssh("test -x /data/opticnerve/dpanel/dpanel.sh && test -x /usr/bin/sudo")   # the second demo panel
-    return [t for t in LAUNCH_TILES
-            if (rc == 0 or t != "OpticNerve Demo Panel") and (rp == 0 or t != "OpticNerve Power Panel")
-            and (rd == 0 or t != "OpticNerve Demo Panel 2")]
+    """LAUNCH_TILES, without a panel's tile where the target does not have that panel (or has no sudo, or for a power
+    panel no DVFS manager)."""
+    mgr = "test -x /data/opticnerve/dvfs/bin/dvfsmgr-rpi5 && "
+    needs = {"Demo Panel 1": "test -x /data/home/qnxuser/demo_panel", "Demo Panel 2": "test -x /data/opticnerve/dpanel/dpanel.sh",
+             "Power Panel 1": mgr + "test -x /data/opticnerve/dvfs/bin/power_panel", "Power Panel 2": mgr + f"test -x {SBPANEL}"}
+    shown = {t: pi_ssh(f"{c} && test -x /usr/bin/sudo")[0] == 0 for t, c in needs.items()}
+    return [t for t in LAUNCH_TILES if shown.get(t, True)]
 
 
 def launch_panel_installed():
@@ -794,7 +793,7 @@ def test_launch_panel(target, tmp_path):
     assert "procnto" in out, f"pidin did not list the target's processes: {out[-200:]}"
     if "power_panel" in out or "sbengine" in out:   # ours, or the sbpanel tile's engine
         pytest.skip("a power panel is already running on the target")
-    power_tile = "OpticNerve Power Panel" in launch_tiles_expected()
+    power_tile = "Power Panel 2" in launch_tiles_expected()
     lp15_out = power_tile and dvfs_boot_pending() or None   # why LP15 is left out
     if power_tile and not lp15_out:
         st = pi_ssh(f"rs sh {DVFS_SH} status; test -e /dev/dvfs_ext && echo dvfs_ext")[1].splitlines()
@@ -856,14 +855,14 @@ def test_launch_panel(target, tmp_path):
         # LP12: the demo panel tile starts our demo panel as qnxuser (demo_panel.sh status runs as qnxuser, whose
         # pidin does not list root's processes); the panel lists it while it runs; its close X ends it and the
         # launcher panel is in front again; and one started from the tile is ended by `stop -apps`
-        if "OpticNerve Demo Panel" in where:
+        if "Demo Panel 1" in where:
             # the OpticNerve mark loaded at the panel's last start, twice: the tile's icon and the title bar's mark
             log = pi_ssh("rs cat /data/opticnerve/var/launch.log")[1].splitlines()
             mark = [l for l in log if l.startswith("image /data/opticnerve/share/opticnerve_mark.png")]
             assert len(mark) >= 2 and all("shown at" in l for l in mark[-2:]), f"the mark did not load: {mark[-2:]}"
             demo = [SH, str(TOOLS / "demo_panel.sh"), "status"]
             for n, how in ((1, "close X"), (2, "stop -apps")):
-                click(where["OpticNerve Demo Panel"])
+                click(where["Demo Panel 1"])
                 end = time.time() + 10
                 while "demo panel running" not in run(demo)[1] and time.time() < end:
                     time.sleep(0.5)
@@ -871,18 +870,18 @@ def test_launch_panel(target, tmp_path):
                 time.sleep(2)
                 print(pi_ssh("rs pidin -f an | grep -E 'demo_panel|sudo'")[1])   # for the record: what runs
                 assert front_panel(target) == "demo", f"demo panel {n}: not in front"
-                assert "started by it: OpticNerve Demo Panel" in run(panel + ["status"])[1]
+                assert "started by it: Demo Panel 1" in run(panel + ["status"])[1]
                 if how == "close X":
                     click((1920 - 55, 55))   # the demo panel's X: it is in front (checked above)
                     time.sleep(2)
                     assert "no demo panel" in run(demo)[1], "the demo panel's close X did not end it"
                     assert panel_in_front(), "the launcher panel is not in front after the demo panel closed"
                     time.sleep(1)   # the panel looks at its apps every 0.5 s
-                    assert "started by it: OpticNerve Demo Panel" not in run(panel + ["status"])[1]
+                    assert "started by it: Demo Panel 1" not in run(panel + ["status"])[1]
                     time.sleep(3)   # past the panel's guard against a second start within 3 s
                 else:
                     rc, out = run(panel + ["stop", "-apps"], timeout=60)
-                    assert "ended OpticNerve Demo Panel" in out and "still runs" not in out, out
+                    assert "ended Demo Panel 1" in out and "still runs" not in out, out
                     time.sleep(1)
                     assert "no demo panel" in run(demo)[1], f"stop -apps did not end the demo panel\n{out}"
                     rc, out = run(panel + ["start"], timeout=60)
@@ -892,7 +891,7 @@ def test_launch_panel(target, tmp_path):
         # LP15 (the power panel tile): the tile starts the power panel (sbpanel.sh) as qnxuser, with the DVFS manager running
         # (started here when it is not, and stopped again right after); the launcher lists it while it runs; its close
         # X ends it and the launcher panel is in front again
-        if "OpticNerve Power Panel" in where and not lp15_out:
+        if "Power Panel 2" in where and not lp15_out:
             log = pi_ssh("rs cat /data/opticnerve/var/launch.log")[1].splitlines()
             icon = [l for l in log if l.startswith("image /data/opticnerve/share/power_panel_icon.png")]
             assert icon and "shown at" in icon[-1], f"the power panel's icon did not load: {icon[-1:]}"
@@ -905,14 +904,14 @@ def test_launch_panel(target, tmp_path):
                     if "already running" in out:
                         started_mgr = False
                     assert rc == 0 and "dvfsmgr.sh: started" in out, out
-                click(where["OpticNerve Power Panel"])
+                click(where["Power Panel 2"])
                 end = time.time() + 10
                 while not power_panels() and time.time() < end:
                     time.sleep(0.5)
                 assert power_panels() == [qnxuser], "the power panel did not start as qnxuser within 10 s"
                 time.sleep(2)
                 assert front_panel(target) == "power", "the power panel is not in front"
-                assert "started by it: OpticNerve Power Panel" in run(panel + ["status"])[1]
+                assert "started by it: Power Panel 2" in run(panel + ["status"])[1]
                 click((1920 - 55, 55))   # the power panel's X
                 end = time.time() + 10   # its end may wait on the manager
                 while power_panels() and time.time() < end:
@@ -927,7 +926,7 @@ def test_launch_panel(target, tmp_path):
                 assert not left, f"the power panel left processes behind: {left}"
                 assert panel_in_front(), "the launcher panel is not in front after the power panel closed"
                 time.sleep(1)   # the panel looks at its apps every 0.5 s
-                assert "started by it: OpticNerve Power Panel" not in run(panel + ["status"])[1]
+                assert "started by it: Power Panel 2" not in run(panel + ["status"])[1]
                 time.sleep(3)   # past the panel's guard against a second start within 3 s
             finally:
                 if started_mgr:   # stopped here, so the clock is not left in Auto for the rest of the test
