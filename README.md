@@ -205,10 +205,11 @@ Apps": Developer Desktop, Terminal, Readme, Gears and Maze from the quick-start 
 GTK4 Demo is left out: it and GTK4 Widget Factory are on the Developer Desktop). "OpticNerve Apps": Demo Panel 1, our
 demo panel (`/data/home/qnxuser/demo_panel`, without its pointer marker and with no time limit; each click starts
 another), Demo Panel 2 (`/data/opticnerve/dpanel/dpanel.sh`), Power Panel 1, our power panel
-(`dvfs/qnx/power_panel.c`, from `/data/opticnerve/dvfs/bin`) and Power Panel 2 (`/data/opticnerve/sbpanel/sbpanel.sh`),
+(`dvfs/qnx/power_panel.c`, from `/data/opticnerve/dvfs/bin`), Power Panel 2 (`/data/opticnerve/sbpanel/sbpanel.sh`)
+and More Power (`/data/opticnerve/morepower/morepower.sh`),
 each as the user qnxuser and shown when it is installed (the power panels also need the DVFS manager). Our tiles'
 icons are blue: the OpticNerve mark, the logo's eye and circuit traces, which also stands in the panel's title bar, and
-a bolt, both installed with the panel in `/data/opticnerve/share/`. A click on a tile, from a viewer or a test, starts that app, as often as needed; Alt+Tab switches between
+a bolt and a car, all installed with the panel in `/data/opticnerve/share/`. A click on a tile, from a viewer or a test, starts that app, as often as needed; Alt+Tab switches between
 the apps and the panel, and Alt+Tab+Del with Tab held closes the app selected. A viewer on a laptop keeps Alt+Tab for
 the laptop, so from a viewer the agent's key chord stands in for them: hold Q and tap N to switch (each N one step;
 the selected app comes to the front when Q is let go), and hold Q and N, then press X to close the selected app. Q must
