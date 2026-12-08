@@ -81,7 +81,7 @@ def test_deploy_dvfs_block_parses(need_sh, safe_target, tmp_path):
     against it."""
     rc, block = py("-c", f"import sys; sys.path.insert(0, {str(TOOLS)!r}); import opticnerve_deploy as d; "
                    "print(d.dvfs_block(), end='')", env=safe_target)
-    assert rc == 0 and "dvfsmgr.sh start >>" in block, block
+    assert rc == 0 and re.search(r"dvfsmgr\.sh start -l 2400(,\d+)*,1500 >>", block), block
     (tmp_path / "block.sh").write_text(block, newline="\n")
     rc, out = run([need_sh, "-n", str(tmp_path / "block.sh")])
     assert rc == 0, out
@@ -143,7 +143,7 @@ def test_deploy_dvfs_block_runs(case, call, wait, sd8_says, started, need_sh, sa
     time.sleep(max(2, {"stalled": 9.5, "wait fails": 4}.get(case, 0) - (time.monotonic() - began)))
     log = mgr.read_text() if mgr.exists() else ""
     assert log.count("manager start") == (1 if started else 0), log
-    assert not started or f"manager start PATH={tp}/usrbin:/proc/boot:/system/bin" in log, log
+    assert not started or re.search(rf"manager start -l 2400(,\d+)*,1500 PATH={re.escape(tp)}/usrbin:/proc/boot:/system/bin", log), log
     text = sd8.read_text()
     # its last word: no reading nor end after it (a stalled call that returns after the kill may log that its output
     # had nowhere to go)

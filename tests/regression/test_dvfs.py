@@ -222,9 +222,9 @@ def test_guardian_known_when_started_as_at_boot(dvfs):
     sys.path.insert(0, str(TOOLS))
     import opticnerve_deploy
     # boot.sh's own start line, pointed at this module's folder and levels, without its redirection to the log
-    line = next(l.strip() for l in opticnerve_deploy.dvfs_block().splitlines() if "dvfsmgr.sh start >>" in l)
+    line = next(l.strip() for l in opticnerve_deploy.dvfs_block().splitlines() if "dvfsmgr.sh start -l" in l)
     levels = ",".join(map(str, LEVELS))
-    start = line.split(" >>")[0].replace(f"{opticnerve_deploy.DVFS}/bin/dvfsmgr.sh start",
+    start = line.split(" >>")[0].replace(f"{opticnerve_deploy.DVFS}/bin/dvfsmgr.sh start -l {opticnerve_deploy.DVFS_LEVELS}",
                                          f"{dvfs}/dvfsmgr.sh start -l {levels}")
     assert start != line.split(" >>")[0], line
     rc, out = ssh(f"rs sh {dvfs}/dvfsmgr.sh stop")

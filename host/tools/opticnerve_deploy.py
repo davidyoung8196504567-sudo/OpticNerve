@@ -188,6 +188,7 @@ DVFS_BOOT = "/dev/shmem/opticnerve-dvfs-boot"   # this boot's start of the manag
 # guardian (measured 2026-12-07: its arguments read "dvfsmgr.sh dvfsmgr.sh"; fixed in d620a8d, test_dvfs DK).
 # Kept as a second safeguard. env looks sh up in that PATH.
 DVFS_START_ENV = "env PATH=/usr/bin:/proc/boot:/system/bin"
+DVFS_LEVELS = "2400,2200,2000,1800,1500"   # the levels the boot start gives the manager (David, 2026-12-08)
 SD8_STOP = f"{DVFS}/sd8-stop"   # the end of the 120 s wait: SD8 stops reading (root's folder, not /dev/shmem)
 HOOK_MARK = "# OpticNerve agent at boot"
 HOOK = f"{HOOK_MARK} (host/tools/opticnerve_deploy.py boot on|off)\\n[ -x {BOOT} ] && {BOOT} &\\n"
@@ -250,7 +251,7 @@ def dvfs_block():
         f"\t\techo \"boot: $(date): SD8's firmware read did not end: dvfsmgr.sh not started\" >> {DVFS_LOG}\n"
         "\telse\n"
         f"\t\techo \"boot: $(date): dvfsmgr.sh start\" >> {DVFS_LOG}\n"
-        f"\t\t{DVFS_START_ENV} sh {DVFS}/bin/dvfsmgr.sh start >> {DVFS_LOG} 2>&1\n"
+        f"\t\t{DVFS_START_ENV} sh {DVFS}/bin/dvfsmgr.sh start -l {DVFS_LEVELS} >> {DVFS_LOG} 2>&1\n"
         "\tfi\n"
         f"\trm -f {SD8_STOP}\n"
         f"\t{flag_clear()}\n"
@@ -262,7 +263,7 @@ def boot_state():
     return remote(f"""
         echo "hook lines in {POST}: $(grep -c '^{HOOK_MARK}' {POST})"
         test -e {BOOT} || echo 'no boot script'
-        grep -v '^[[:space:]]*#' {BOOT} 2>/dev/null | grep -e 'exec ' -e 'launch_panel -daemon' -e 'dvfsmgr.sh start >'
+        grep -v '^[[:space:]]*#' {BOOT} 2>/dev/null | grep -e 'exec ' -e 'launch_panel -daemon' -e 'dvfsmgr.sh start '
         test -x {DVFS}/bin/dvfsmgr.sh && echo 'DVFS manager installed' || echo 'DVFS manager not installed'
         test -e {DVFS}/sd8 && echo 'SD8 is read at the next boot'
         rs test -e {DVFS_BOOT} && echo "this boot's start of the DVFS manager: $(rs cat {DVFS_BOOT})"
