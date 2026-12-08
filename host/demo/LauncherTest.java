@@ -17,6 +17,11 @@
 //        Factory, the tiles that need no OpenGL
 //   LP14 (an OpenGL tile opens its app, the key chord closes it): Developer Desktop, Gears, Maze; only with -gl, and
 //        N/A on a target without a GPU (/dev/dri/card0, which the QEMU guest's virtual display does not have)
+//   LP16 (the power panel tile: used as a person would, closed by its X): Auto shown, 2400 MHz holds the clock
+//        (the manager's /dev/dvfs_ext over SSH, and the screen), Auto releases it, a hold left when the X closes it
+//        ends; nothing of it left running
+//   LP17 (the second demo panel tile: the same): +1 three times, Lamp, typing, Reset, by OCR; closed by its X
+//        LP16 and LP17 are N/A where their tiles are not shown
 //   TD01 (the panel left as it was found: in front, nothing of it running, no new core dump)
 // For each tile: a click on it starts the app (the panel's state lists it, and the panel is no longer in front); the
 // chord, aimed at the app's thumbnail in the switcher, closes it (gone from the state); the panel is in front again
@@ -431,6 +436,14 @@ public class LauncherTest {
                 tile(id, name, where.get(name), launcher, isGl);
             }
         }
+        String[][] panels = {{POWER, "LP16 (the power panel tile: used as a person would, closed by its X)"},
+                             {DEMO2, "LP17 (the second demo panel tile: used as a person would, closed by its X)"}};
+        for (String[] pn : panels) {
+            if (only != null && !only.contains(pn[0])) continue;
+            if (!where.containsKey(pn[0])) { na(pn[1], pn[0], "its tile is not shown (the panel is not installed)"); continue; }
+            if (pn[0].equals(POWER)) powerPanel(pn[1], where.get(pn[0]));
+            else demoPanel2(pn[1], where.get(pn[0]));
+        }
     }
 
     // One tile: open, close with the chord, the panel in front again, no new core dump.
@@ -481,6 +494,130 @@ public class LauncherTest {
         d1.removeAll(d0);
         check(id, name + ": the panel in front again, no new core dump", back && d1.isEmpty(),
                 (back ? "in front" : "NOT in front") + ", " + (d1.isEmpty() ? "no new core dump" : "new core dumps " + d1));
+    }
+
+    // LP16 (the power panel tile: used as a person would, closed by its X) and LP17 (the second demo panel tile: the
+    // same), each when its tile is shown. Their layouts (1920x1080: buttons, OCR regions, fixed pixels) are the ones
+    // the session that made the panels measured, 2026-12-08. A step's state is polled every 0.5 s for up to 5 s: the
+    // panel shows a change on its next status sample, about 1 s apart.
+    static final String POWER = "OpticNerve Power Panel", DEMO2 = "OpticNerve Demo Panel 2";
+    static final int LIT = 0x3fa9f5;   // the power panel's active button, inside its face (not on its label)
+
+    interface Cond { boolean ok() throws Exception; }
+
+    static boolean until(double secs, Cond c) throws Exception {
+        for (long end = System.nanoTime() + (long) (secs * 1e9); System.nanoTime() < end; Thread.sleep(500))
+            if (c.ok()) return true;
+        return c.ok();
+    }
+
+    static int px(int x, int y) throws Exception {
+        return frame().getRGB(x, y) & 0xffffff;
+    }
+
+    static String ocr(int x, int y, int w, int h) throws Exception {
+        return s.newRegion(x, y, w, h).text().replaceAll("\\s+", " ").trim();
+    }
+
+    // A key of the DVFS manager's /dev/dvfs_ext, read over SSH: the manager's own word beside the screen's.
+    static String ext(String key) throws Exception {
+        for (String l : sh("cat /dev/dvfs_ext").split("\n"))
+            if (l.startsWith(key + " ")) return l.substring(key.length() + 1).trim();
+        return "";
+    }
+
+    // The launcher panel in front, and neither new panel (whose title bar is the launcher's colour) on the screen.
+    static boolean launcherBack() throws Exception {
+        BufferedImage f = frame();
+        return launcherInFront(f) && (f.getRGB(80, 600) & 0xffffff) != 0x1b222c && (f.getRGB(60, 580) & 0xffffff) != 0x14283b;
+    }
+
+    // Opens a panel from its tile: the launcher lists it and the panel's fixed pixel is on the screen.
+    static boolean openTile(String id, String name, int[] t, int fx, int fy, int frgb) throws Exception {
+        caption(name + ": clicking its tile");
+        handClick(t[0] + t[2] / 2, t[1] + t[3] / 2);
+        boolean ok = until(15, () -> running().containsKey(name) && px(fx, fy) == frgb);
+        Thread.sleep(1500);   // its first status sample
+        save(frame(), name.replace(' ', '_') + "_open");
+        check(id, name + ": opens from its tile", ok, ok ? "listed by the launcher, the panel on the screen"
+                : "NOT open: running " + running().keySet() + String.format(", (%d,%d) %06x", fx, fy, px(fx, fy)));
+        return ok;
+    }
+
+    // Closes a panel by its X (1865, 55) and checks it is gone with everything it started, the launcher in front.
+    static void closeByX(String id, String name, String procs) throws Exception {
+        caption(name + ": closing it by its X");
+        handClick(1865, 55);
+        boolean gone = until(10, () -> !running().containsKey(name));
+        String[] left = {""};
+        until(5, () -> (left[0] = sh("pidin -f aA | grep -E '" + procs + "' | grep -v grep").trim()).isEmpty());
+        boolean back = until(5, LauncherTest::launcherBack);
+        save(frame(), name.replace(' ', '_') + "_closed");
+        check(id, name + ": its X closes it, nothing left, the launcher in front", gone && left[0].isEmpty() && back,
+                (gone ? "gone" : "STILL listed") + ", " + (left[0].isEmpty() ? "nothing left" : "LEFT: " + left[0]) + ", "
+                        + (back ? "launcher in front" : "launcher NOT in front"));
+        if (!gone || !left[0].isEmpty()) System.out.println("     ended over SSH: " + endApps());
+        if (!back) launcherToFront();
+        Thread.sleep(3000);   // past the launcher's guard against a second start within 3 s
+    }
+
+    static void powerPanel(String id, int[] t) throws Exception {
+        if (!openTile(id, POWER, t, 80, 600, 0x1b222c)) { endApps(); launcherToFront(); return; }
+        boolean auto0 = until(5, () -> ocr(85, 655, 545, 75).equals("Auto") && px(80, 850) == LIT);
+        check(id, POWER + ": shows Auto, its Auto button lit", auto0, "mode \"" + ocr(85, 655, 545, 75)
+                + "\", link \"" + ocr(1250, 25, 260, 60) + "\", manager " + ext("mode"));
+
+        caption(POWER + ": clicking 2400 MHz");
+        handClick(504, 905);
+        boolean held = until(5, () -> ext("mode").equals("semi") && ext("level").equals("0") && !ext("controller_pid").equals("0")
+                && ocr(85, 655, 545, 75).contains("2400") && px(384, 850) == LIT);
+        save(frame(), "OpticNerve_Power_Panel_2400");
+        check(id, POWER + ": 2400 MHz holds the clock at 2400", held && ext("rate_hz").equals("2400000000"),
+                "mode \"" + ocr(85, 655, 545, 75) + "\", \"" + ocr(85, 728, 545, 44) + "\"; manager " + ext("mode")
+                        + ", level " + ext("level") + ", rate " + ext("rate_hz") + ", controller " + ext("controller_pid"));
+
+        caption(POWER + ": clicking Auto");
+        handClick(200, 905);
+        boolean released = until(5, () -> ext("mode").equals("auto") && ext("controller_pid").equals("0")
+                && ocr(85, 655, 545, 75).equals("Auto") && px(80, 850) == LIT);
+        check(id, POWER + ": Auto releases the hold", released, "mode \"" + ocr(85, 655, 545, 75) + "\"; manager "
+                + ext("mode") + ", controller " + ext("controller_pid"));
+
+        caption(POWER + ": holding 2400 MHz again, then closing by the X");
+        handClick(504, 905);
+        until(5, () -> ext("mode").equals("semi"));
+        closeByX(id, POWER, "sbengine|sb_dvfs_bridge|dvfs_hold -serve|sbpanel.sh");
+        boolean auto = until(5, () -> ext("mode").equals("auto") && ext("controller_pid").equals("0"));
+        check(id, POWER + ": closed while holding, the manager back in Auto", auto,
+                "manager " + ext("mode") + ", controller " + ext("controller_pid") + ", rate " + ext("rate_hz"));
+    }
+
+    static void demoPanel2(String id, int[] t) throws Exception {
+        if (!openTile(id, DEMO2, t, 60, 580, 0x14283b)) { endApps(); launcherToFront(); return; }
+        caption(DEMO2 + ": +1 three times");
+        for (int i = 0; i < 3; i++) handClick(380, 905);
+        boolean three = until(5, () -> ocr(430, 290, 200, 160).equals("3"));
+        check(id, DEMO2 + ": +1 three times counts 3", three, "count \"" + ocr(430, 290, 200, 160) + "\"");
+
+        caption(DEMO2 + ": the lamp");
+        String lamp0 = ocr(1370, 300, 400, 100);
+        handClick(1540, 905);
+        boolean toggled = until(5, () -> { String l = ocr(1370, 300, 400, 100); return !l.equals(lamp0) && (l.equals("Green") || l.equals("Red")); });
+        check(id, DEMO2 + ": Lamp toggles it", toggled && (lamp0.equals("Green") || lamp0.equals("Red")),
+                "\"" + lamp0 + "\" to \"" + ocr(1370, 300, 400, 100) + "\"");
+
+        caption(DEMO2 + ": typing");
+        handType("hello pi 5");
+        boolean typed = until(5, () -> ocr(372, 637, 1380, 96).equals("hello pi 5"));
+        save(frame(), "OpticNerve_Demo_Panel_2_typed");
+        check(id, DEMO2 + ": typed text appears", typed, "OCR read \"" + ocr(372, 637, 1380, 96) + "\"");
+
+        caption(DEMO2 + ": Reset");
+        handClick(960, 905);
+        // OCR reads the lone 0 as O as well
+        boolean zero = until(5, () -> ocr(430, 290, 200, 160).matches("[0O]"));
+        check(id, DEMO2 + ": Reset sets the count to 0", zero, "count \"" + ocr(430, 290, 200, 160) + "\"");
+        closeByX(id, DEMO2, "sbengine|dpanel.sh");
     }
 
     // TD01: whatever is left of the panel's apps is ended, the panel brought to the front; no new core dump.
