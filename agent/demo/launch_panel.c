@@ -14,12 +14,14 @@
  * (DesktopFileName) and its place (Row, Order). Of a .desktop file, the [Desktop Entry] group's Name, Exec and Icon are
  * used. Tiles are laid out by row and order, at most 5 to a line. Our layout (David, 2026-12-08; -noextra: the
  * configuration as it is): row 1, "QNX Apps", the image's apps, with Gears and Maze moved up from its row 2 and GTK4Demo
- * left out (it and Widget Factory are on the Developer Desktop); row 2, "OpticNerve Apps", our four panels, each shown
+ * left out (it and Widget Factory are on the Developer Desktop); row 2, "OpticNerve Apps", our five panels, each shown
  * when its programs are on the target, all as the user qnxuser through sudo: Demo Panel 1 (agent/demo/demo_panel.c,
  * from /data/home/qnxuser, without its pointer marker and with no time limit), Demo Panel 2 (the panel at
- * /data/opticnerve/dpanel/dpanel.sh, root's), Power Panel 1 (dvfs/qnx/power_panel.c, from /data/opticnerve/dvfs/bin)
- * and Power Panel 2 (the panel at /data/opticnerve/sbpanel/sbpanel.sh, root's, which starts its engine and its bridge
- * to the DVFS manager); the power panels need the DVFS manager, dvfsmgr-rpi5, installed, and running to show it. The
+ * /data/opticnerve/dpanel/dpanel.sh, root's), Power Panel 1 (dvfs/qnx/power_panel.c, from /data/opticnerve/dvfs/bin),
+ * Power Panel 2 (the panel at /data/opticnerve/sbpanel/sbpanel.sh, root's, which starts its engine and its bridge to
+ * the DVFS manager) and More Power (the made-over power panel at /data/opticnerve/morepower/morepower.sh, root's,
+ * started the same way; its icon, a car in the same blue, is installed beside the others); the power panels need the
+ * DVFS manager, dvfsmgr-rpi5, installed, and running to show it. The
  * OpticNerve mark (the logo's eye and circuit traces, agent/demo/opticnerve_mark.png cut from
  * docs/brand/opticnerve-logo-transparent.png, installed with the panel in /data/opticnerve/share/) is the demo panels'
  * icon and stands at the left of the title bar; the power panels' icon is agent/demo/power_panel_icon.png (a bolt in
@@ -75,6 +77,7 @@
 #define ICON_W 300                    /* wider than high: room for a wide mark; square icons stay ICON x ICON */
 #define MARK "/data/opticnerve/share/opticnerve_mark.png"
 #define POWER_ICON "/data/opticnerve/share/power_panel_icon.png"
+#define MOREPOWER_ICON "/data/opticnerve/share/morepower_icon.png"
 #define PER_LINE 5
 #define KEYS_H 160                    /* the key boxes along the bottom */
 #define KEY_H 38                      /* a key cap */
@@ -121,6 +124,8 @@ static const struct { const char *name, *exec, *icon, *program, *program2, *prog
 	  POWER_ICON, "/data/opticnerve/dvfs/bin/power_panel", "/usr/bin/sudo", "/data/opticnerve/dvfs/bin/dvfsmgr-rpi5", 2 },
 	{ "Power Panel 2", "/usr/bin/sudo -u qnxuser /data/opticnerve/sbpanel/sbpanel.sh",
 	  POWER_ICON, "/data/opticnerve/sbpanel/sbpanel.sh", "/usr/bin/sudo", "/data/opticnerve/dvfs/bin/dvfsmgr-rpi5", 2 },
+	{ "More Power", "/usr/bin/sudo -u qnxuser /data/opticnerve/morepower/morepower.sh",
+	  MOREPOWER_ICON, "/data/opticnerve/morepower/morepower.sh", "/usr/bin/sudo", "/data/opticnerve/dvfs/bin/dvfsmgr-rpi5", 2 },
 };
 
 /* The image's tiles moved in our layout: to another row, or (row 0) left out. */

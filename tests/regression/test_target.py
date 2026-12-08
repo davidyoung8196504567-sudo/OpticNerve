@@ -546,8 +546,9 @@ def test_demo_panel_close_x(target):
 LAUNCH = "/data/opticnerve/bin/launch_panel"
 DVFS_SH = "/data/opticnerve/dvfs/bin/dvfsmgr.sh"
 SBPANEL = "/data/opticnerve/sbpanel/sbpanel.sh"   # the power panel tile's app since 2026-12-08
+MOREPOWER = "/data/opticnerve/morepower/morepower.sh"   # the More Power tile's app since 2026-12-08
 LAUNCH_TILES = ["Developer Desktop", "Terminal", "Readme", "Gears", "Maze",   # row 1, QNX Apps
-                "Demo Panel 1", "Demo Panel 2", "Power Panel 1", "Power Panel 2"]  # row 2, OpticNerve Apps
+                "Demo Panel 1", "Demo Panel 2", "Power Panel 1", "Power Panel 2", "More Power"]  # row 2, OpticNerve Apps
 
 
 def launch_tiles_expected():
@@ -555,7 +556,8 @@ def launch_tiles_expected():
     panel no DVFS manager)."""
     mgr = "test -x /data/opticnerve/dvfs/bin/dvfsmgr-rpi5 && "
     needs = {"Demo Panel 1": "test -x /data/home/qnxuser/demo_panel", "Demo Panel 2": "test -x /data/opticnerve/dpanel/dpanel.sh",
-             "Power Panel 1": mgr + "test -x /data/opticnerve/dvfs/bin/power_panel", "Power Panel 2": mgr + f"test -x {SBPANEL}"}
+             "Power Panel 1": mgr + "test -x /data/opticnerve/dvfs/bin/power_panel", "Power Panel 2": mgr + f"test -x {SBPANEL}",
+             "More Power": mgr + f"test -x {MOREPOWER}"}
     shown = {t: pi_ssh(f"{c} && test -x /usr/bin/sudo")[0] == 0 for t, c in needs.items()}
     return [t for t in LAUNCH_TILES if shown.get(t, True)]
 

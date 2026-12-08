@@ -21,7 +21,9 @@
 //        (the manager's /dev/dvfs_ext over SSH, and the screen), Auto releases it, a hold left when the X closes it
 //        ends; nothing of it left running
 //   LP17 (the Demo Panel 2 tile: the same): +1 three times, Lamp, typing, Reset, by OCR; closed by its X
-//        LP16 and LP17 are N/A where their tiles are not shown
+//   LP19 (the More Power tile: the same): opens as the tech car, M on the shifter holds a level, + steps it up,
+//        the Auto lane releases it, a hold left when the X closes it ends; nothing of it left running
+//        LP16, LP17 and LP19 are N/A where their tiles are not shown
 //   TD01 (the panel left as it was found: in front, nothing of it running, no new core dump)
 // For each tile: a click on it starts the app (the panel's state lists it, and the panel is no longer in front); the
 // chord, aimed at the app's thumbnail in the switcher, closes it (gone from the state); the panel is in front again
@@ -437,11 +439,13 @@ public class LauncherTest {
             }
         }
         String[][] panels = {{POWER, "LP16 (the power panel tile: used as a person would, closed by its X)"},
-                             {DEMO2, "LP17 (the second demo panel tile: used as a person would, closed by its X)"}};
+                             {DEMO2, "LP17 (the second demo panel tile: used as a person would, closed by its X)"},
+                             {MORE, "LP19 (the More Power tile: used as a person would, closed by its X)"}};
         for (String[] pn : panels) {
             if (only != null && !only.contains(pn[0])) continue;
             if (!where.containsKey(pn[0])) { na(pn[1], pn[0], "its tile is not shown (the panel is not installed)"); continue; }
             if (pn[0].equals(POWER)) powerPanel(pn[1], where.get(pn[0]));
+            else if (pn[0].equals(MORE)) morePower(pn[1], where.get(pn[0]));
             else demoPanel2(pn[1], where.get(pn[0]));
         }
     }
@@ -500,7 +504,7 @@ public class LauncherTest {
     // same), each when its tile is shown. Their layouts (1920x1080: buttons, OCR regions, fixed pixels) are the ones
     // the session that made the panels measured, 2026-12-08. A step's state is polled every 0.5 s for up to 5 s: the
     // panel shows a change on its next status sample, about 1 s apart.
-    static final String POWER = "Power Panel 2", DEMO2 = "Demo Panel 2";
+    static final String POWER = "Power Panel 2", DEMO2 = "Demo Panel 2", MORE = "More Power";
     static final int LIT = 0x3fa9f5;   // the power panel's active button, inside its face (not on its label)
 
     interface Cond { boolean ok() throws Exception; }
@@ -589,6 +593,41 @@ public class LauncherTest {
         closeByX(id, POWER, "sbengine|sb_dvfs_bridge|dvfs_hold -serve|sbpanel.sh");
         boolean auto = until(5, () -> ext("mode").equals("auto") && ext("controller_pid").equals("0"));
         check(id, POWER + ": closed while holding, the manager back in Auto", auto,
+                "manager " + ext("mode") + ", controller " + ext("controller_pid") + ", rate " + ext("rate_hz"));
+    }
+
+    // More Power: the tech car's fixed pixel (960,535) 0f1e2c; its shifter: M (1620,838), + (1662,712), the Auto lane
+    // (1757,838); its X (1865,50). A level is a step of the manager's list: + is one level faster, a smaller index.
+    static void morePower(String id, int[] t) throws Exception {
+        if (!openTile(id, MORE, t, 960, 535, 0x0f1e2c)) { endApps(); launcherToFront(); return; }
+        boolean auto0 = until(5, () -> ext("mode").equals("auto") && ext("controller_pid").equals("0"));
+        check(id, MORE + ": opens with the manager in Auto", auto0, "manager " + ext("mode") + ", controller " + ext("controller_pid"));
+
+        caption(MORE + ": M on the shifter");
+        handClick(1620, 838);
+        boolean held = until(5, () -> ext("mode").equals("semi") && !ext("controller_pid").equals("0"));
+        String l0 = ext("level");
+        save(frame(), "More_Power_M");
+        check(id, MORE + ": M holds a level", held, "manager " + ext("mode") + ", level " + l0 + ", rate " + ext("rate_hz"));
+
+        caption(MORE + ": + on the shifter");
+        handClick(1662, 712);
+        boolean up = held && !l0.equals("0") ? until(5, () -> ext("level").equals(String.valueOf(Integer.parseInt(l0) - 1)))
+                : until(5, () -> ext("level").equals("0"));
+        save(frame(), "More_Power_plus");
+        check(id, MORE + ": + steps one level faster", up, "level " + l0 + " -> " + ext("level") + ", rate " + ext("rate_hz"));
+
+        caption(MORE + ": the Auto lane");
+        handClick(1757, 838);
+        boolean released = until(5, () -> ext("mode").equals("auto") && ext("controller_pid").equals("0"));
+        check(id, MORE + ": the Auto lane releases the hold", released, "manager " + ext("mode") + ", controller " + ext("controller_pid"));
+
+        caption(MORE + ": M again, then closing by the X");
+        handClick(1620, 838);
+        until(5, () -> ext("mode").equals("semi"));
+        closeByX(id, MORE, "sbengine|sb_dvfs_bridge|dvfs_hold -serve|morepower.sh");
+        boolean auto = until(5, () -> ext("mode").equals("auto") && ext("controller_pid").equals("0"));
+        check(id, MORE + ": closed while holding, the manager back in Auto", auto,
                 "manager " + ext("mode") + ", controller " + ext("controller_pid") + ", rate " + ext("rate_hz"));
     }
 
