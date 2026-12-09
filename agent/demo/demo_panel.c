@@ -15,7 +15,7 @@
  * Keys: letters, digits and space are added to the text line; Backspace deletes; Return clears it.
  *
  * Build (baseline SDP-BL-006): qcc -Vgcc_ntoaarch64le -std=c11 -Wall -Wextra -Werror -O2 -o demo_panel demo_panel.c
- * -lscreen
+ * -lscreen -lm
  */
 #define _QNX_SOURCE
 #include <stdint.h>
@@ -85,31 +85,32 @@ static void overlay(void)
 static void draw(void)
 {
 	char buf[64];
+	static const unsigned BUTTON_COLOUR[3] = { 0x3a86ff, 0x5a6778, 0x2a9d8f };
 	fill(0, 0, W, H, 0x1c2430);                                   /* background: not the power panel's */
-	fill(0, 0, W, TITLE_H, 0x0a3d62);                             /* title bar */
+	title_bar(TITLE_H, close_lit);
 	text(60, 27, 8, "OpticNerve Demo Panel", 0xffffff);
-	if (close_lit)
-		fill(CLOSE_X, 0, TITLE_H, TITLE_H, 0xe81123);
-	for (int d = 0; d < 40; d++) { /* the X: two strokes 40 px across, 4 px thick, in the middle of the close box */
-		int x0 = CLOSE_X + (TITLE_H - 40) / 2, y0 = (TITLE_H - 40) / 2;
-		fill(x0 + d - 1, y0 + d - 1, 4, 4, 0xffffff);
-		fill(x0 + 39 - d - 1, y0 + d - 1, 4, 4, 0xffffff);
-	}
-	text(160, 200, 8, "Count", 0x9fb3c8);
+	text_r(CLOSE_X - 40, 38, 3, "demo_panel", 0x7fe0a0);
+	text_r(CLOSE_X - 40, 72, 3, "A QNX Screen Application", 0x7fe0a0);
+	text(160, 200, 5, "Count", 0x9fb3c8);
 	snprintf(buf, sizeof(buf), "%d", counter);
-	fill(160, 280, 700, 180, 0x0f1720); /* the count box: test_target.py front_panel() tells this panel by it */
+	/* the count box: test_target.py front_panel() tells this panel by 0x0f1720 at (165, 285), and DemoTest compares
+	 * captures of it, so it is flat, and its corners are rounded by less than that pixel is in */
+	shadow(160, 280, 700, 180, 8, 12, 6, 0x000000, 0.45f);
+	rrect(160, 280, 700, 180, 8, 0x0f1720, 0x0f1720, 1);
+	rrect_border(160, 280, 700, 180, 8, 2, EDGE, 1);
 	text(190, 330, 12, buf, 0xffd166); /* scale 12: with the old 5x7 font, OCR read larger digits wrongly */
-	text(1100, 200, 8, "Lamp", 0x9fb3c8);
-	fill(1100, 280, 180, 180, lamp_red ? 0xe63946 : 0x2a9d8f);
+	text(1100, 200, 5, "Lamp", 0x9fb3c8);
+	lamp(1190, 370, 90, lamp_red ? 0xe63946 : 0x2a9d8f); /* its colour at (1190, 370): DemoTest reads it */
 	text(1320, 340, 8, lamp_red ? "Red" : "Green", 0xffffff);
 	text(160, 520, 6, "Text:", 0x9fb3c8);
-	fill(400, 505, 1360, 80, 0x0f1720);
+	shadow(400, 505, 1360, 80, 8, 12, 6, 0x000000, 0.45f);
+	rrect(400, 505, 1360, 80, 8, 0x0f1720, 0x0f1720, 1);
+	rrect_border(400, 505, 1360, 80, 8, 2, EDGE, 1);
 	text(420, 512, 8, line, 0xffffff); /* descenders end inside the field (505..584) */
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < 3; i++) { /* a pill in the middle of each button's rectangle, which still takes the press */
 		const struct button *b = &BUTTONS[i];
-		fill(b->x, b->y, b->w, b->h, 0x3a86ff);
-		int tw = text_width(10, b->label);
-		text(b->x + (b->w - tw) / 2, b->y + (b->h - 70) / 2, 10, b->label, 0xffffff);
+		pill(b->x, b->y + 40, b->w, b->h - 80, BUTTON_COLOUR[i], 0);
+		text_c(b->x + b->w / 2, b->y + (b->h - 70) / 2, 10, b->label, 0xffffff);
 	}
 }
 

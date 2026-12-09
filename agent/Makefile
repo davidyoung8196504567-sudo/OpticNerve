@@ -26,11 +26,11 @@ build/%/opticnerve: qnx/main.c qnx/serve.c qnx/device.c qnx/cli.c qnx/mouse.c qn
 
 build/%/demo_panel: demo/demo_panel.c $(PANEL)
 	mkdir -p $(dir $@)
-	$(QCC) -Vgcc_nto$* $(CFLAGS) -o $@ demo/demo_panel.c -lscreen
+	$(QCC) -Vgcc_nto$* $(CFLAGS) -o $@ demo/demo_panel.c -lscreen -lm
 
 build/%/launch_panel: demo/launch_panel.c $(PANEL)
 	mkdir -p $(dir $@)
-	$(QCC) -Vgcc_nto$* $(CFLAGS) -o $@ demo/launch_panel.c -lscreen -limg -lsocket
+	$(QCC) -Vgcc_nto$* $(CFLAGS) -o $@ demo/launch_panel.c -lscreen -limg -lsocket -lm
 
 clean:
 	rm -rf build

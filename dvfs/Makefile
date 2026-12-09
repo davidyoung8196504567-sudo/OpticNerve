@@ -28,7 +28,7 @@ build/%/dvfs_core_test: tests/core_test.c $(CORE)
 
 build/%/power_panel: qnx/power_panel.c ../agent/demo/panel_draw.h ../agent/demo/panel_font_roboto.h
 	mkdir -p $(dir $@)
-	$(QCC) -Vgcc_nto$* $(CFLAGS) -I../agent/demo -o $@ qnx/power_panel.c -lscreen
+	$(QCC) -Vgcc_nto$* $(CFLAGS) -I../agent/demo -o $@ qnx/power_panel.c -lscreen -lm
 
 fake: build/$(ARCH)/fake/dvfsmgr-rpi5 build/$(ARCH)/fake/vcmailbox
 

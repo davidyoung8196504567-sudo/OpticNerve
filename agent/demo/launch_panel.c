@@ -40,7 +40,7 @@
  * X; agent/core/on_core.h). The display must be at least
  * 1760x1080 (two lines of five tiles and the key boxes; below 1890 wide the gaps between tiles narrow, to 18 px).
  *
- * Build (baseline SDP-BL-006): see agent/Makefile (-lscreen -limg).
+ * Build (baseline SDP-BL-006): see agent/Makefile (-lscreen -limg -lm).
  */
 #define _QNX_SOURCE
 #include <errno.h>
@@ -504,9 +504,9 @@ static void draw_name(const struct tile *t)
 static int keycap(int x, int y, const char *k)
 {
 	int w = text_width(3, k) + 22;
-	fill(x, y, w, KEY_H, 0x7a7a7a);
-	fill(x + 2, y + 2, w - 4, KEY_H - 4, 0x2f2f2f);
-	text(x + 11, y + (KEY_H - 21) / 2, 3, k, 0xffffff);
+	shadow(x, y, w, KEY_H, 8, 6, 3, 0x000000, 0.5f);
+	rrect(x, y, w, KEY_H, 8, 0xf4f6f9, 0xd5dae2, 1);
+	text(x + 11, y + (KEY_H - 21) / 2, 3, k, 0x1c2430);
 	return x + w;
 }
 
@@ -527,10 +527,7 @@ static void draw_keys(void)
 	int w = (W - 240) / 2, y0 = H - KEYS_H;
 	for (int b = 0; b < 2; b++) {
 		int x0 = 100 + b * (w + 40);
-		fill(x0, y0, w, 2, 0x3a4a5e); /* the box's outline */
-		fill(x0, y0 + KEYS_H - 12, w, 2, 0x3a4a5e);
-		fill(x0, y0, 2, KEYS_H - 10, 0x3a4a5e);
-		fill(x0 + w - 2, y0, 2, KEYS_H - 10, 0x3a4a5e);
+		card(x0, y0, w, KEYS_H - 10, 18, 0x161c26);
 		text(x0 + 20, y0 + 14, 3, BOX[b].title, BOX[b].colour);
 		for (int r = 0; r < 2; r++) {
 			int x = x0 + 20, y = y0 + 50 + r * 48;
@@ -603,7 +600,7 @@ static int poll_vnc(void)
 static void draw(void)
 {
 	fill(0, 0, W, H, 0x1c2430); /* tests/regression/test_target.py front_panel() reads this background */
-	fill(0, 0, W, TITLE_H, 0x0a3d62);
+	title_bar(TITLE_H, lit == -2);
 	if (mark) /* the mark at the left, the title after it */
 		blit(mark, mark_w, mark_h, 30, (TITLE_H - mark_h) / 2);
 	text(mark ? 30 + mark_w + 30 : 60, 27, 8, "OpticNerve Launcher", 0xffffff);
@@ -613,13 +610,6 @@ static void draw(void)
 		text(CLOSE_X - 40 - text_width(3, vnc_line), 38, 3, vnc_line, vnc_colour);
 	if (vnc_info[0])
 		text(CLOSE_X - 40 - text_width(3, vnc_info), 72, 3, vnc_info, vnc_colour);
-	if (lit == -2)
-		fill(CLOSE_X, 0, TITLE_H, TITLE_H, 0xe81123);
-	for (int d = 0; d < 40; d++) { /* the X, as the demo panel's */
-		int x0 = CLOSE_X + (TITLE_H - 40) / 2, y0 = (TITLE_H - 40) / 2;
-		fill(x0 + d - 1, y0 + d - 1, 4, 4, 0xffffff);
-		fill(x0 + 39 - d - 1, y0 + d - 1, 4, 4, 0xffffff);
-	}
 	int last_row = -1;
 	for (int i = 0; i < ntiles; i++) {
 		struct tile *t = &tiles[i];
@@ -630,13 +620,20 @@ static void draw(void)
 			text((W - text_width(5, h)) / 2, t->y - 50, 5, h, 0x9fb3c8);
 			last_row = t->row;
 		}
-		fill(t->x, t->y, TILE_W, TILE_H, i == lit ? 0x3a86ff : 0x5a5a5a);
-		fill(t->x + 3, t->y + 3, TILE_W - 6, TILE_H - 6, i == lit ? 0x3a86ff : 0x2f2f2f);
+		/* a card; pressed and under the pointer, it glows and its border is blue */
+		if (i == lit)
+			shadow(t->x, t->y, TILE_W, TILE_H, CARD_R, 16, 0, 0x3a86ff, 0.45f);
+		card(t->x, t->y, TILE_W, TILE_H, CARD_R, i == lit ? 0x1e2733 : 0x273140);
+		if (i == lit)
+			rrect_border(t->x, t->y, TILE_W, TILE_H, CARD_R, 3, 0x3a86ff, 1);
 		if (t->px)
 			blit(t->px, t->iw, t->ih, t->x + (TILE_W - t->iw) / 2, t->y + 20 + (ICON - t->ih) / 2);
 		draw_name(t);
-		if (t->running)
-			text(t->x + 12, t->y + 12, 2, "Running", 0x2a9d8f);
+		if (t->running) {
+			int w = text_width(2, "Running") + 24;
+			rrect(t->x + 12, t->y + 12, w, 26, 13, 0x2a9d8f, 0x2a9d8f, 0.3f);
+			text(t->x + 24, t->y + 18, 2, "Running", 0x5ee6c8);
+		}
 	}
 	if (!ntiles)
 		text(160, 300, 8, "No Tiles In desktop.conf", 0xffd166);
