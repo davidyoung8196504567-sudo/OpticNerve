@@ -599,45 +599,58 @@ static int poll_vnc(void)
 
 static void draw(void)
 {
-	fill(0, 0, W, H, 0x1c2430); /* tests/regression/test_target.py front_panel() reads this background */
-	title_bar(TITLE_H, lit == -2);
-	if (mark) /* the mark at the left, the title after it */
-		blit(mark, mark_w, mark_h, 30, (TITLE_H - mark_h) / 2);
-	text(mark ? 30 + mark_w + 30 : 60, 27, 8, "OpticNerve Launcher", 0xffffff);
+	if (!layer_restore()) { /* the parts that change only with the tiles, drawn once: the shapes cost too much per frame */
+		fill(0, 0, W, H, 0x1c2430); /* tests/regression/test_target.py front_panel() reads this background */
+		title_bar(TITLE_H, 0);
+		if (mark) /* the mark at the left, the title after it */
+			blit(mark, mark_w, mark_h, 30, (TITLE_H - mark_h) / 2);
+		text(mark ? 30 + mark_w + 30 : 60, 27, 8, "OpticNerve Launcher", 0xffffff);
+		int last_row = -1;
+		for (int i = 0; i < ntiles; i++) {
+			struct tile *t = &tiles[i];
+			if (t->y < 0)
+				continue;
+			if (t->row != last_row) {
+				const char *h = t->row == 1 ? "QNX Apps" : "OpticNerve Apps";
+				text((W - text_width(5, h)) / 2, t->y - 50, 5, h, 0x9fb3c8);
+				last_row = t->row;
+			}
+			card(t->x, t->y, TILE_W, TILE_H, CARD_R, 0x273140);
+			if (t->px)
+				blit(t->px, t->iw, t->ih, t->x + (TILE_W - t->iw) / 2, t->y + 20 + (ICON - t->ih) / 2);
+			draw_name(t);
+		}
+		if (!ntiles)
+			text(160, 300, 8, "No Tiles In desktop.conf", 0xffd166);
+		draw_keys();
+		layer_save();
+	}
+	if (lit == -2)
+		close_button(TITLE_H, 1);
 	/* two lines right-aligned before the close X, beside the title; below y 30, where the tests read the title bar's colour at
 	 * (1500, 30) (tests/regression/test_target.py, host/demo/LauncherTest.java) */
 	if (vnc_line[0])
 		text(CLOSE_X - 40 - text_width(3, vnc_line), 38, 3, vnc_line, vnc_colour);
 	if (vnc_info[0])
 		text(CLOSE_X - 40 - text_width(3, vnc_info), 72, 3, vnc_info, vnc_colour);
-	int last_row = -1;
 	for (int i = 0; i < ntiles; i++) {
 		struct tile *t = &tiles[i];
 		if (t->y < 0)
 			continue;
-		if (t->row != last_row) {
-			const char *h = t->row == 1 ? "QNX Apps" : "OpticNerve Apps";
-			text((W - text_width(5, h)) / 2, t->y - 50, 5, h, 0x9fb3c8);
-			last_row = t->row;
-		}
-		/* a card; pressed and under the pointer, it glows and its border is blue */
-		if (i == lit)
+		if (i == lit) { /* pressed and under the pointer: the card again, darker, with a glow and a blue border */
 			shadow(t->x, t->y, TILE_W, TILE_H, CARD_R, 16, 0, 0x3a86ff, 0.45f);
-		card(t->x, t->y, TILE_W, TILE_H, CARD_R, i == lit ? 0x1e2733 : 0x273140);
-		if (i == lit)
+			card(t->x, t->y, TILE_W, TILE_H, CARD_R, 0x1e2733);
 			rrect_border(t->x, t->y, TILE_W, TILE_H, CARD_R, 3, 0x3a86ff, 1);
-		if (t->px)
-			blit(t->px, t->iw, t->ih, t->x + (TILE_W - t->iw) / 2, t->y + 20 + (ICON - t->ih) / 2);
-		draw_name(t);
+			if (t->px)
+				blit(t->px, t->iw, t->ih, t->x + (TILE_W - t->iw) / 2, t->y + 20 + (ICON - t->ih) / 2);
+			draw_name(t);
+		}
 		if (t->running) {
 			int w = text_width(2, "Running") + 24;
 			rrect(t->x + 12, t->y + 12, w, 26, 13, 0x2a9d8f, 0x2a9d8f, 0.3f);
 			text(t->x + 24, t->y + 18, 2, "Running", 0x5ee6c8);
 		}
 	}
-	if (!ntiles)
-		text(160, 300, 8, "No Tiles In desktop.conf", 0xffd166);
-	draw_keys();
 }
 
 /* ---- apps ---- */

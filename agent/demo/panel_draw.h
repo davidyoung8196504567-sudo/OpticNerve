@@ -225,12 +225,25 @@ static inline void line_aa(float x0, float y0, float x1, float y1, float th, uns
 		}
 }
 
+/* A glow: a band `spread` wide around that ring (outside and inside it), fading with the distance from it; one
+ * pass, cheap enough to draw every frame. */
+static inline void glow_ring(int cx, int cy, float r, float th, float spread, unsigned rgb, float a)
+{
+	for (int j = (int)(cy - r - th - spread); j <= cy + r + th + spread; j++)
+		for (int i = (int)(cx - r - th - spread); i <= cx + r + th + spread; i++) {
+			float dx = i + 0.5f - cx, dy = j + 0.5f - cy, d = fabsf(sqrtf(dx * dx + dy * dy) - r) - th / 2;
+			if (d < spread) {
+				float t = d <= 0 ? 1 : 1 - d / spread;
+				blend(i, j, rgb, a * t * t);
+			}
+		}
+}
+
 /* A glossy lamp: a disc of rgb, darker towards its rim, a highlight up and left of its centre (the centre itself
  * keeps the lamp's colour: tests read it), and a glow around it. */
 static inline void lamp(int cx, int cy, float r, unsigned rgb)
 {
-	for (int k = 14; k > 0; k--)
-		disc(cx, cy, r + k * 2, rgb, 0.025f);
+	glow_ring(cx, cy, r, 0, 30, rgb, 0.3f);
 	for (int j = (int)(cy - r - 1); j <= cy + r + 1; j++)
 		for (int i = (int)(cx - r - 1); i <= cx + r + 1; i++) {
 			float dx = i + 0.5f - cx, dy = j + 0.5f - cy, dist = sqrtf(dx * dx + dy * dy), d = dist - r;
@@ -238,10 +251,35 @@ static inline void lamp(int cx, int cy, float r, unsigned rgb)
 				continue;
 			blend(i, j, mix(rgb, mix(rgb, 0x000000, 0.55f), dist / r), clamp01(0.5f - d));
 		}
-	for (int k = 6; k > 0; k--)
-		disc(cx - (int)(r * 0.38f), cy - (int)(r * 0.38f), r * 0.2f + k * 1.5f, 0xffffff, 0.09f);
+	glow_ring(cx - (int)(r * 0.38f), cy - (int)(r * 0.38f), 0, 0, r * 0.3f, 0xffffff, 0.5f);
 	disc(cx - (int)(r * 0.38f), cy - (int)(r * 0.38f), r * 0.17f, 0xffffff, 0.85f);
 	ring_aa(cx, cy, r, 2.5f, 0x000000, 0.5f);
+}
+
+/* ---- a layer: a copy of the frame's parts that do not change, drawn once and copied in to start each frame
+ * (the shapes above cost too much to draw ten times a second). The buffers a panel draws into have one stride. ---- */
+
+static unsigned char *layer;
+
+static inline void layer_save(void)
+{
+	if (!layer)
+		layer = malloc((size_t)stride * H);
+	if (layer)
+		memcpy(layer, fb, (size_t)stride * H);
+}
+/* Copies the layer in; 0 when there is none yet (draw it, then layer_save). */
+static inline int layer_restore(void)
+{
+	if (!layer)
+		return 0;
+	memcpy(fb, layer, (size_t)stride * H);
+	return 1;
+}
+static inline void layer_drop(void)
+{
+	free(layer);
+	layer = NULL;
 }
 
 /* ---- the panels' common parts ---- */
@@ -277,6 +315,7 @@ static inline void pill(int x, int y, int w, int h, unsigned rgb, int pressed)
 /* The title bar: flat 0x0a3d62 (tests read it at (1500, 30)), an accent line along its bottom and a shadow below,
  * and the close button at its right end, lit when `lit`. The title bar is TITLE_H high; the X's strokes are the
  * ones the old panels drew, in a rounded red button. */
+static inline void close_button(int title_h, int lit);
 static inline void title_bar(int title_h, int lit)
 {
 	fill(0, 0, W, title_h, 0x0a3d62);
@@ -286,6 +325,12 @@ static inline void title_bar(int title_h, int lit)
 		for (int i = 0; i < W; i++)
 			blend(i, title_h + k, 0x000000, 0.35f * t * t);
 	}
+	close_button(title_h, lit);
+}
+
+/* The close button alone, over a title bar already drawn (a layer's): lit while pressed. */
+static inline void close_button(int title_h, int lit)
+{
 	int bx = W - title_h + (title_h - CLOSE_BTN) / 2, by = (title_h - CLOSE_BTN) / 2;
 	rrect(bx, by, CLOSE_BTN, CLOSE_BTN, 12, lit ? 0xff8a80 : 0xff6b60, lit ? 0xe8362a : 0xd62f24, 1);
 	rrect_border(bx, by, CLOSE_BTN, CLOSE_BTN, 12, 1.5f, 0xffffff, 0.25f);

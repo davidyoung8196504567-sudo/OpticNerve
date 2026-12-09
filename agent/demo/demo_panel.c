@@ -86,32 +86,37 @@ static void draw(void)
 {
 	char buf[64];
 	static const unsigned BUTTON_COLOUR[3] = { 0x3a86ff, 0x5a6778, 0x2a9d8f };
-	fill(0, 0, W, H, 0x1c2430);                                   /* background: not the power panel's */
-	title_bar(TITLE_H, close_lit);
-	text(60, 27, 8, "OpticNerve Demo Panel", 0xffffff);
-	text_r(CLOSE_X - 40, 38, 3, "demo_panel", 0x7fe0a0);
-	text_r(CLOSE_X - 40, 72, 3, "A QNX Screen Application", 0x7fe0a0);
-	text(160, 200, 5, "Count", 0x9fb3c8);
+	if (!layer_restore()) { /* the parts that never change, drawn once */
+		fill(0, 0, W, H, 0x1c2430);                                   /* background: not the power panel's */
+		title_bar(TITLE_H, 0);
+		text(60, 27, 8, "OpticNerve Demo Panel", 0xffffff);
+		text_r(CLOSE_X - 40, 38, 3, "demo panel", 0x7fe0a0);
+		text_r(CLOSE_X - 40, 72, 3, "A QNX Screen Application", 0x7fe0a0);
+		text(160, 200, 5, "Count", 0x9fb3c8);
+		/* the count box: test_target.py front_panel() tells this panel by 0x0f1720 at (165, 285), and DemoTest
+		 * compares captures of it, so it is flat, and its corners are rounded by less than that pixel is in */
+		shadow(160, 280, 700, 180, 8, 12, 6, 0x000000, 0.45f);
+		rrect(160, 280, 700, 180, 8, 0x0f1720, 0x0f1720, 1);
+		rrect_border(160, 280, 700, 180, 8, 2, EDGE, 1);
+		text(1100, 200, 5, "Lamp", 0x9fb3c8);
+		text(160, 520, 6, "Text:", 0x9fb3c8);
+		shadow(400, 505, 1360, 80, 8, 12, 6, 0x000000, 0.45f);
+		rrect(400, 505, 1360, 80, 8, 0x0f1720, 0x0f1720, 1);
+		rrect_border(400, 505, 1360, 80, 8, 2, EDGE, 1);
+		for (int i = 0; i < 3; i++) { /* a pill in the middle of each button's rectangle, which still takes the press */
+			const struct button *b = &BUTTONS[i];
+			pill(b->x, b->y + 40, b->w, b->h - 80, BUTTON_COLOUR[i], 0);
+			text_c(b->x + b->w / 2, b->y + (b->h - 70) / 2, 10, b->label, 0xffffff);
+		}
+		layer_save();
+	}
+	if (close_lit)
+		close_button(TITLE_H, 1);
 	snprintf(buf, sizeof(buf), "%d", counter);
-	/* the count box: test_target.py front_panel() tells this panel by 0x0f1720 at (165, 285), and DemoTest compares
-	 * captures of it, so it is flat, and its corners are rounded by less than that pixel is in */
-	shadow(160, 280, 700, 180, 8, 12, 6, 0x000000, 0.45f);
-	rrect(160, 280, 700, 180, 8, 0x0f1720, 0x0f1720, 1);
-	rrect_border(160, 280, 700, 180, 8, 2, EDGE, 1);
 	text(190, 330, 12, buf, 0xffd166); /* scale 12: with the old 5x7 font, OCR read larger digits wrongly */
-	text(1100, 200, 5, "Lamp", 0x9fb3c8);
 	lamp(1190, 370, 90, lamp_red ? 0xe63946 : 0x2a9d8f); /* its colour at (1190, 370): DemoTest reads it */
 	text(1320, 340, 8, lamp_red ? "Red" : "Green", 0xffffff);
-	text(160, 520, 6, "Text:", 0x9fb3c8);
-	shadow(400, 505, 1360, 80, 8, 12, 6, 0x000000, 0.45f);
-	rrect(400, 505, 1360, 80, 8, 0x0f1720, 0x0f1720, 1);
-	rrect_border(400, 505, 1360, 80, 8, 2, EDGE, 1);
 	text(420, 512, 8, line, 0xffffff); /* descenders end inside the field (505..584) */
-	for (int i = 0; i < 3; i++) { /* a pill in the middle of each button's rectangle, which still takes the press */
-		const struct button *b = &BUTTONS[i];
-		pill(b->x, b->y + 40, b->w, b->h - 80, BUTTON_COLOUR[i], 0);
-		text_c(b->x + b->w / 2, b->y + (b->h - 70) / 2, 10, b->label, 0xffffff);
-	}
 }
 
 int main(int argc, char **argv)
