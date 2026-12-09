@@ -548,15 +548,15 @@ DVFS_SH = "/data/opticnerve/dvfs/bin/dvfsmgr.sh"
 SBPANEL = "/data/opticnerve/sbpanel/sbpanel.sh"   # the power panel tile's app since 2026-12-08
 MOREPOWER = "/data/opticnerve/morepower/morepower.sh"   # the More Power tile's app since 2026-12-08
 LAUNCH_TILES = ["Developer Desktop", "Terminal", "Readme", "Gears", "Maze",   # row 1, QNX Apps
-                "Demo Panel 1", "Demo Panel 2", "Power Panel 1", "Power Panel 2", "More Power"]  # row 2, OpticNerve Apps
+                "Demo Panel", "Demo Panel 2", "Power Panel", "Power Panel 2", "More Power"]  # row 2, OpticNerve Apps
 
 
 def launch_tiles_expected():
     """LAUNCH_TILES, without a panel's tile where the target does not have that panel (or has no sudo, or for a power
     panel no DVFS manager)."""
     mgr = "test -x /data/opticnerve/dvfs/bin/dvfsmgr-rpi5 && "
-    needs = {"Demo Panel 1": "test -x /data/home/qnxuser/demo_panel", "Demo Panel 2": "test -x /data/opticnerve/dpanel/dpanel.sh",
-             "Power Panel 1": mgr + "test -x /data/opticnerve/dvfs/bin/power_panel", "Power Panel 2": mgr + f"test -x {SBPANEL}",
+    needs = {"Demo Panel": "test -x /data/home/qnxuser/demo_panel", "Demo Panel 2": "test -x /data/opticnerve/dpanel/dpanel.sh",
+             "Power Panel": mgr + "test -x /data/opticnerve/dvfs/bin/power_panel", "Power Panel 2": mgr + f"test -x {SBPANEL}",
              "More Power": mgr + f"test -x {MOREPOWER}"}
     shown = {t: pi_ssh(f"{c} && test -x /usr/bin/sudo")[0] == 0 for t, c in needs.items()}
     return [t for t in LAUNCH_TILES if shown.get(t, True)]
@@ -857,14 +857,14 @@ def test_launch_panel(target, tmp_path):
         # LP12: the demo panel tile starts our demo panel as qnxuser (demo_panel.sh status runs as qnxuser, whose
         # pidin does not list root's processes); the panel lists it while it runs; its close X ends it and the
         # launcher panel is in front again; and one started from the tile is ended by `stop -apps`
-        if "Demo Panel 1" in where:
+        if "Demo Panel" in where:
             # the OpticNerve mark loaded at the panel's last start, twice: the tile's icon and the title bar's mark
             log = pi_ssh("rs cat /data/opticnerve/var/launch.log")[1].splitlines()
             mark = [l for l in log if l.startswith("image /data/opticnerve/share/opticnerve_mark.png")]
             assert len(mark) >= 2 and all("shown at" in l for l in mark[-2:]), f"the mark did not load: {mark[-2:]}"
             demo = [SH, str(TOOLS / "demo_panel.sh"), "status"]
             for n, how in ((1, "close X"), (2, "stop -apps")):
-                click(where["Demo Panel 1"])
+                click(where["Demo Panel"])
                 end = time.time() + 10
                 while "demo panel running" not in run(demo)[1] and time.time() < end:
                     time.sleep(0.5)
@@ -872,18 +872,18 @@ def test_launch_panel(target, tmp_path):
                 time.sleep(2)
                 print(pi_ssh("rs pidin -f an | grep -E 'demo_panel|sudo'")[1])   # for the record: what runs
                 assert front_panel(target) == "demo", f"demo panel {n}: not in front"
-                assert "started by it: Demo Panel 1" in run(panel + ["status"])[1]
+                assert "started by it: Demo Panel" in run(panel + ["status"])[1]
                 if how == "close X":
                     click((1920 - 55, 55))   # the demo panel's X: it is in front (checked above)
                     time.sleep(2)
                     assert "no demo panel" in run(demo)[1], "the demo panel's close X did not end it"
                     assert panel_in_front(), "the launcher panel is not in front after the demo panel closed"
                     time.sleep(1)   # the panel looks at its apps every 0.5 s
-                    assert "started by it: Demo Panel 1" not in run(panel + ["status"])[1]
+                    assert "started by it: Demo Panel" not in run(panel + ["status"])[1]
                     time.sleep(3)   # past the panel's guard against a second start within 3 s
                 else:
                     rc, out = run(panel + ["stop", "-apps"], timeout=60)
-                    assert "ended Demo Panel 1" in out and "still runs" not in out, out
+                    assert "ended Demo Panel" in out and "still runs" not in out, out
                     time.sleep(1)
                     assert "no demo panel" in run(demo)[1], f"stop -apps did not end the demo panel\n{out}"
                     rc, out = run(panel + ["start"], timeout=60)

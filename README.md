@@ -202,9 +202,9 @@ java -cp oculixapi-5.0.0-complete-win.jar host/demo/DemoTest.java <Pi address> "
 `agent/demo/launch_panel.c` is the launcher panel: a full-screen panel whose title bar names the VNC server serving
 the screen (the OpticNerve agent's version, the target's address, port and viewers), with two rows of tiles. "QNX
 Apps": Developer Desktop, Terminal, Readme, Gears and Maze from the quick-start image's launcher configuration (its
-GTK4 Demo is left out: it and GTK4 Widget Factory are on the Developer Desktop). "OpticNerve Apps": Demo Panel 1, our
+GTK4 Demo is left out: it and GTK4 Widget Factory are on the Developer Desktop). "OpticNerve Apps": Demo Panel, our
 demo panel (`/data/home/qnxuser/demo_panel`, without its pointer marker and with no time limit; each click starts
-another), Demo Panel 2 (`/data/opticnerve/dpanel/dpanel.sh`), Power Panel 1, our power panel
+another), Demo Panel 2 (`/data/opticnerve/dpanel/dpanel.sh`), Power Panel, our power panel
 (`dvfs/qnx/power_panel.c`, from `/data/opticnerve/dvfs/bin`), Power Panel 2 (`/data/opticnerve/sbpanel/sbpanel.sh`)
 and More Power (`/data/opticnerve/morepower/morepower.sh`),
 each as the user qnxuser and shown when it is installed (the power panels also need the DVFS manager). Our tiles'

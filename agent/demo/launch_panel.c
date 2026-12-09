@@ -15,9 +15,9 @@
  * used. Tiles are laid out by row and order, at most 5 to a line. Our layout (David, 2026-12-08; -noextra: the
  * configuration as it is): row 1, "QNX Apps", the image's apps, with Gears and Maze moved up from its row 2 and GTK4Demo
  * left out (it and Widget Factory are on the Developer Desktop); row 2, "OpticNerve Apps", our five panels, each shown
- * when its programs are on the target, all as the user qnxuser through sudo: Demo Panel 1 (agent/demo/demo_panel.c,
+ * when its programs are on the target, all as the user qnxuser through sudo: Demo Panel (agent/demo/demo_panel.c,
  * from /data/home/qnxuser, without its pointer marker and with no time limit), Demo Panel 2 (the panel at
- * /data/opticnerve/dpanel/dpanel.sh, root's), Power Panel 1 (dvfs/qnx/power_panel.c, from /data/opticnerve/dvfs/bin),
+ * /data/opticnerve/dpanel/dpanel.sh, root's), Power Panel (dvfs/qnx/power_panel.c, from /data/opticnerve/dvfs/bin),
  * Power Panel 2 (the panel at /data/opticnerve/sbpanel/sbpanel.sh, root's, which starts its engine and its bridge to
  * the DVFS manager) and More Power (the made-over power panel at /data/opticnerve/morepower/morepower.sh, root's,
  * started the same way; its icon, a car in the same blue, is installed beside the others); the power panels need the
@@ -116,11 +116,11 @@ static char *const APP_ENV[] = { "PATH=/proc/boot:/system/bin", "ALSA_CONFIG_PAT
 
 /* Our extra tiles, row 2 in this order: each shown when its programs are there. */
 static const struct { const char *name, *exec, *icon, *program, *program2, *program3; int row; } EXTRA[] = {
-	{ "Demo Panel 1", "/usr/bin/sudo -u qnxuser /data/home/qnxuser/demo_panel -nomarker",
+	{ "Demo Panel", "/usr/bin/sudo -u qnxuser /data/home/qnxuser/demo_panel -nomarker",
 	  MARK, "/data/home/qnxuser/demo_panel", "/usr/bin/sudo", NULL, 2 },
 	{ "Demo Panel 2", "/usr/bin/sudo -u qnxuser /data/opticnerve/dpanel/dpanel.sh -nomarker",
 	  MARK, "/data/opticnerve/dpanel/dpanel.sh", "/usr/bin/sudo", NULL, 2 },
-	{ "Power Panel 1", "/usr/bin/sudo -u qnxuser /data/opticnerve/dvfs/bin/power_panel",
+	{ "Power Panel", "/usr/bin/sudo -u qnxuser /data/opticnerve/dvfs/bin/power_panel",
 	  POWER_ICON, "/data/opticnerve/dvfs/bin/power_panel", "/usr/bin/sudo", "/data/opticnerve/dvfs/bin/dvfsmgr-rpi5", 2 },
 	{ "Power Panel 2", "/usr/bin/sudo -u qnxuser /data/opticnerve/sbpanel/sbpanel.sh",
 	  POWER_ICON, "/data/opticnerve/sbpanel/sbpanel.sh", "/usr/bin/sudo", "/data/opticnerve/dvfs/bin/dvfsmgr-rpi5", 2 },

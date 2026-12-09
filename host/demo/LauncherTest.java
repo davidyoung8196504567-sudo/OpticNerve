@@ -16,7 +16,7 @@
 //
 // The tests (IDs in private/docs/DESIGN_LAUNCHER.md):
 //   SU01 (connect to the agent), SU02 (the launcher panel in front with its tiles), SU03 (no app of the panel running)
-//   LP13 (a tile opens its app, the key chord closes it): Terminal, Readme, Demo Panel 1, Power Panel 1, the tiles
+//   LP13 (a tile opens its app, the key chord closes it): Terminal, Readme, Demo Panel, Power Panel, the tiles
 //        that need no OpenGL
 //   LP14 (an OpenGL tile opens its app, the key chord closes it): Developer Desktop, Gears, Maze; only with -gl, and
 //        N/A on a target without a GPU (/dev/dri/card0, which the QEMU guest's virtual display does not have)
@@ -84,10 +84,10 @@ public class LauncherTest {
     static int fails, checks, nas;
     static String host;
 
-    static final String[] PLAIN = {"Terminal", "Readme", "Demo Panel 1", "Power Panel 1"};
+    static final String[] PLAIN = {"Terminal", "Readme", "Demo Panel", "Power Panel"};
     static final String[] GL = {"Developer Desktop", "Gears", "Maze"};
     static final String[] ORDER = {"Developer Desktop", "Terminal", "Readme", "Gears", "Maze",
-            "Demo Panel 1", "Demo Panel 2", "Power Panel 1", "Power Panel 2", "More Power"};
+            "Demo Panel", "Demo Panel 2", "Power Panel", "Power Panel 2", "More Power"};
 
     static void check(String test, String name, boolean ok, String detail) {
         checks++;
@@ -175,7 +175,7 @@ public class LauncherTest {
 
     // Our panels' title bar at (1500, 30), the demo panel's count box at (165, 285), and the launcher's background at
     // (30, 150): the launcher panel has the title bar and its background, and not the count box (agent/demo/
-    // launch_panel.c, demo_panel.c). Power Panel 1 (dvfs/qnx/power_panel.c) has the same title bar; its background
+    // launch_panel.c, demo_panel.c). Power Panel (dvfs/qnx/power_panel.c) has the same title bar; its background
     // there is 0x10141a.
     static final int TITLE_BAR = 0x0a3d62, COUNT_BOX = 0x0f1720, LAUNCHER_BG = 0x1c2430;
 
