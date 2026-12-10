@@ -27,6 +27,11 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <ifaddrs.h>
+#include <pwd.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <screen/screen.h>
 
 #include "panel_draw.h"
@@ -63,6 +68,26 @@ struct button {
 static struct button buttons[MAXLV + 1];
 static int nbuttons, pressed = -1, close_pressed;
 static double end_at; /* when a panel started with SECS closes itself; 0 for never */
+static char who[128]; /* user@address for the title bar, as the host's panel shows the target it reached */
+
+/* who: the user this panel runs as and the target's first IPv4 address of an interface that is up and not the
+ * loopback (as the launcher finds it); the user alone when there is none. */
+static void set_who(void)
+{
+	struct passwd *pw = getpwuid(getuid());
+	struct ifaddrs *all, *i;
+	char a[INET_ADDRSTRLEN] = "";
+	if (getifaddrs(&all) == 0) {
+		for (i = all; i; i = i->ifa_next)
+			if (i->ifa_addr && i->ifa_addr->sa_family == AF_INET && (i->ifa_flags & IFF_UP) &&
+			    !(i->ifa_flags & IFF_LOOPBACK)) {
+				inet_ntop(AF_INET, &((struct sockaddr_in *)(void *)i->ifa_addr)->sin_addr, a, sizeof a);
+				break;
+			}
+		freeifaddrs(all);
+	}
+	snprintf(who, sizeof who, "%s%s%s", pw ? pw->pw_name : "?", a[0] ? "@" : "", a);
+}
 
 static double now_s(void)
 {
@@ -218,7 +243,7 @@ static int read_status(void)
 }
 
 /* A request; it waits for the manager (a hung one is ended by dvfsmgr.sh's watchdog within about 30 s). */
-static int send(int fd, int cmd, int reql)
+static int send_req(int fd, int cmd, int reql)
 {
 	dvfs_data_t d = { reql, 0, getpid() };
 	return devctl(fd, cmd, &d, sizeof d, NULL);
@@ -236,11 +261,11 @@ static void press(const struct button *b)
 		return;
 	}
 	if (b->cmd < 0) {
-		e = send(fd, DVFS_DEVCTL_SET_MODE, DVFS_MODE_AUTO);
+		e = send_req(fd, DVFS_DEVCTL_SET_MODE, DVFS_MODE_AUTO);
 	} else {
-		e = send(fd, DVFS_DEVCTL_SET_MODE, DVFS_MODE_SEMI);
+		e = send_req(fd, DVFS_DEVCTL_SET_MODE, DVFS_MODE_SEMI);
 		if (!e)
-			e = send(fd, DVFS_DEVCTL_SET_PWR_LVL, b->cmd);
+			e = send_req(fd, DVFS_DEVCTL_SET_PWR_LVL, b->cmd);
 	}
 	if (e == EBUSY)
 		snprintf(message, sizeof message, "Refused: Another Client Holds The Level");
@@ -405,11 +430,12 @@ static void draw(void)
 	if (close_pressed)
 		close_button(TITLE_H, 1);
 	if (end_at > 0) { /* a panel that closes itself says when, so that its end is not taken for a crash */
+		char t[160];
 		int left = (int)(end_at - now_s() + 0.999);
-		snprintf(v, sizeof v, "Closes In %d:%02d", left / 60, left % 60);
-		text_r(CLOSE_X - 40, 72, 3, v, left <= 60 ? AMBER : 0x7fe0a0);
+		snprintf(t, sizeof t, "%s - Closes In %d:%02d", who, left / 60, left % 60);
+		text_r(CLOSE_X - 40, 72, 3, t, left <= 60 ? AMBER : 0x7fe0a0);
 	} else
-		text_r(CLOSE_X - 40, 72, 3, "Raspberry Pi 5 - QNX 8", 0x7fe0a0);
+		text_r(CLOSE_X - 40, 72, 3, who, 0x7fe0a0);
 	if (!have_status) {
 		/* this boot's start of the manager still to come (opticnerve_deploy.py boot on -dvfs: about 2 min after boot,
 		 * its flag says pending until then): not a missing manager */
@@ -513,6 +539,7 @@ int main(int argc, char **argv)
 	pthread_detach(rt);
 	double t0 = now_s(), next = 0;
 	end_at = secs ? t0 + secs : 0;
+	set_who();
 	int closed = 0, last_buttons = 0, changed = 1;
 	while (!closed && (!secs || now_s() - t0 < secs)) {
 		if (now_s() >= next) {

@@ -33,6 +33,7 @@ MAC = sys.platform == "darwin"
 
 BG, PANEL, FG, DIM, ACCENT, WARN, BAD, GOOD = (
     "#10141a", "#1b222c", "#e8edf3", "#8a96a6", "#3fa9f5", "#f5a623", "#e5484d", "#3ecf8e")
+TITLE, TITLE_EDGE, TITLE_FG = "#0a3d62", "#2a8ad6", "#7fe0a0"   # the title bar of the panels on the Pi
 
 
 def parse_ext(text):
@@ -56,14 +57,15 @@ class SshBackend:
             # Windows' own ssh: name the MAC we use with the target
             args += ["-m", "hmac-sha2-256-etm@openssh.com"]
         # the shell prints its pid and becomes dvfs_hold, so that pid is the one the manager reports as controller_pid
-        # while this panel holds a level
-        args += [f"{user}@{host}", f"echo pid $$; exec {REMOTE}"]
+        # while this panel holds a level; SSH_CONNECTION's third field is the target's address, for the title bar
+        args += [f"{user}@{host}", f"echo pid $$ $SSH_CONNECTION; exec {REMOTE}"]
         flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
         self.p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                   text=True, bufsize=1, creationflags=flags)
-        self.name = f"{user}@{host}"
-        first = self._line()
-        self.pid = first[4:].strip() if first.startswith("pid ") else None
+        first = self._line().split()
+        self.pid = first[1] if len(first) > 1 and first[0] == "pid" else None
+        # user@address as the Pi's own panel shows it (an SSH alias given as --host shows as the address it reached)
+        self.name = f"{user}@{first[4] if len(first) >= 6 else host}"
 
     def _line(self):
         line = self.p.stdout.readline()
@@ -209,11 +211,18 @@ class Panel:
         self.small = (face, sizes[1])
         self.mid = (face, sizes[2], "bold")
 
-        head = tk.Frame(root, bg=BG)
-        head.pack(fill="x", padx=16, pady=(14, 6))
-        tk.Label(head, text="Raspberry Pi 5 · Power", font=self.mid, fg=FG, bg=BG).pack(side="left")
-        self.conn = tk.Label(head, text="", font=self.small, fg=DIM, bg=BG)
-        self.conn.pack(side="right")
+        # the title bar of the Pi's own panel (dvfs/qnx/power_panel.c): the title at the left; at the right the
+        # manager, then user@address (or the connection's state)
+        head = tk.Frame(root, bg=TITLE)
+        head.pack(fill="x")
+        tk.Frame(root, bg=TITLE_EDGE, height=2).pack(fill="x", pady=(0, 10))
+        tk.Label(head, text="Raspberry Pi 5 Power", font=self.big, fg="#ffffff", bg=TITLE).pack(
+            side="left", padx=16, pady=10)
+        right = tk.Frame(head, bg=TITLE)
+        right.pack(side="right", padx=16)
+        tk.Label(right, text="DVFS Manager dvfsmgr-rpi5", font=self.mid, fg=TITLE_FG, bg=TITLE).pack(anchor="e")
+        self.conn = tk.Label(right, text="", font=self.mid, fg=TITLE_FG, bg=TITLE)
+        self.conn.pack(anchor="e")
 
         tiles = tk.Frame(root, bg=BG)
         tiles.pack(fill="x", padx=12)
@@ -276,7 +285,7 @@ class Panel:
                 elif item[0] == "pid":
                     self.pid = item[1]
                 elif item[0] == "conn":
-                    self.conn.config(text=item[1], fg=DIM)
+                    self.conn.config(text=item[1], fg=TITLE_FG)
                 elif item[0] == "reply":
                     ok = item[2] == "ok"
                     self.msg.config(text=f"{item[1]}: {item[2]}", fg=GOOD if ok else BAD)
@@ -424,7 +433,7 @@ def main():
     make = SimBackend if a.sim else (lambda: SshBackend(a.host, a.user, a.port))
     worker = Worker(make)
     root = tk.Tk()
-    Panel(root, worker, "Pi 5 Power Panel" + (" (simulated)" if a.sim else ""))
+    Panel(root, worker, "Raspberry Pi 5 Power" + (" (simulated)" if a.sim else ""))
     if MAC:
         # Cmd-Q closes the window like its close button, so the finally below ends the SSH session (and the hold);
         # and a window started from a terminal comes to the front
