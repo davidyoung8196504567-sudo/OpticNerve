@@ -9,7 +9,8 @@
  * The values come from the manager's /dev/dvfs_ext and the fan's /dev/fan, read once a second by a thread of their
  * own (neither has a time limit), and the requests (QNX's DVFS devctls) go through /dev/dvfs, held open. A level set here is held by that open file, so it ends when the
  * panel ends and the manager returns to Auto. Without the manager the panel says so and tries again each second.
- * The text uses the font of agent/demo/panel_draw.h, which has no %, / or degree sign.
+ * The text uses the font of agent/demo/panel_draw.h (its degree sign is PF_DEG). The graph and the
+ * CPU bars are laid out as the host's panel (host/dvfs_panel/dvfs_panel.py) draws them.
  */
 #define _QNX_SOURCE
 #include <devctl.h>
@@ -333,26 +334,6 @@ static void gauge(void)
 	text_c(GAUGE_CX, GAUGE_CY + 95, 4, v, 0x7fe0a0);
 }
 
-/* One CPU's load: its name and the bar's track (on the layer), the bar and the load (every frame). */
-static void load_bar_track(int x, int y, int w, int cpu)
-{
-	char v[16];
-	snprintf(v, sizeof v, "CPU%d", cpu);
-	text(x, y, 3, v, DIM);
-	rrect(x + 90, y - 2, w, 24, 12, 0x2a3340, 0x2a3340, 1);
-}
-static void load_bar(int x, int y, int w, int pct)
-{
-	char v[16];
-	if (pct > 0) {
-		int fw = w * pct / 100;
-		unsigned col = pct >= 80 ? RED : pct >= 50 ? AMBER : GREEN;
-		rrect(x + 90, y - 2, fw < 24 ? 24 : fw, 24, 12, col, col, 1);
-	}
-	snprintf(v, sizeof v, "%d", pct);
-	text_r(x + 90 + w + 70, y, 3, v, 0xffffff);
-}
-
 static int map(int v, int lo, int hi, int top, int bottom)
 {
 	if (v < lo)
@@ -363,24 +344,39 @@ static int map(int v, int lo, int hi, int top, int bottom)
 }
 
 /* Two minutes of the clock (blue, on the levels' scale) and the temperature (orange, 30 to 80 C) as lines on a
- * strip, the newest sample at the right. The strip is on the layer; the lines are drawn every frame. */
-#define STRIP_X 60
-#define STRIP_Y 960
-#define STRIP_W (W - 120)
-#define STRIP_H 100
+ * card right of the gauge, the newest sample at the right, as the host's panel (host/dvfs_panel) draws them: grid
+ * lines at the top, middle and bottom, the top and bottom ones labelled with both scales. The card, the grid and the
+ * labels are on the layer; the lines are drawn every frame. */
+#define GRAPH_X 740
+#define GRAPH_Y 540
+#define GRAPH_W (W - 60 - GRAPH_X)
+#define GRAPH_H 260
+#define PLOT_X0 (GRAPH_X + 30)
+#define PLOT_X1 (GRAPH_X + GRAPH_W - 30)
+#define PLOT_Y0 (GRAPH_Y + 70)
+#define PLOT_Y1 (GRAPH_Y + GRAPH_H - 24)
 
 static void graph_card(void)
 {
-	card(STRIP_X, STRIP_Y, STRIP_W, STRIP_H, CARD_R, 0x161c26);
-	for (int k = 1; k < 6; k++) /* a grid line every 20 s */
-		fill(STRIP_X + k * STRIP_W / 6, STRIP_Y + 4, 2, STRIP_H - 8, 0x2a3340);
-	text(STRIP_X + 30, STRIP_Y + 12, 3, "Clock", BLUE);
-	text(STRIP_X + 130, STRIP_Y + 12, 3, "Temperature", AMBER);
+	char v[48];
+	int lo, hi;
+	clock_scale(&lo, &hi);
+	card(GRAPH_X, GRAPH_Y, GRAPH_W, GRAPH_H, CARD_R, CARD);
+	text(GRAPH_X + 40, GRAPH_Y + 22, 4, "LAST TWO MINUTES", DIM);
+	int tw = text_width(3, "Temperature");
+	text_r(PLOT_X1, GRAPH_Y + 26, 3, "Temperature", AMBER);
+	text_r(PLOT_X1 - tw - 24, GRAPH_Y + 26, 3, "Clock", BLUE);
+	for (int k = 0; k < 3; k++)
+		fill(PLOT_X0, PLOT_Y0 + k * (PLOT_Y1 - PLOT_Y0) / 2, PLOT_X1 - PLOT_X0, 2, 0x2a3340);
+	snprintf(v, sizeof v, "%d MHz / 80 %sC", hi, PF_DEG);
+	text(PLOT_X0 + 6, PLOT_Y0 + 10, 3, v, DIM);
+	snprintf(v, sizeof v, "%d MHz / 30 %sC", lo, PF_DEG);
+	text(PLOT_X0 + 6, PLOT_Y1 - 30, 3, v, DIM);
 }
 
 static void graph(void)
 {
-	int lo, hi, x = STRIP_X, y = STRIP_Y, w = STRIP_W, h = STRIP_H;
+	int lo, hi, x0 = PLOT_X0, w = PLOT_X1 - PLOT_X0;
 	clock_scale(&lo, &hi);
 	for (int s = 0; s < 2; s++) {
 		int prev = -1, prev_x = 0;
@@ -390,8 +386,8 @@ static void graph(void)
 				prev = -1;
 				continue;
 			}
-			int px = x + 20 + (HIST - nhist + i) * (w - 40) / (HIST - 1);
-			int py = s ? map(v, 30000, 80000, y + 14, y + h - 14) : map(v, lo, hi, y + 14, y + h - 14);
+			int px = x0 + (HIST - nhist + i) * w / (HIST - 1);
+			int py = s ? map(v, 30000, 80000, PLOT_Y0, PLOT_Y1) : map(v, lo, hi, PLOT_Y0, PLOT_Y1);
 			if (prev >= 0)
 				line_aa(prev_x, prev, px, py, 3.5f, s ? AMBER : BLUE, 1);
 			else
@@ -402,18 +398,53 @@ static void graph(void)
 	}
 }
 
-/* The readings' cards: three in each of two rows, right of the gauge; the CPU card below them. */
+/* The CPUs' loads: one row of bars on a card along the bottom, below the levels, each bar with its name and load
+ * inside it ("CPU0 6%") as the host's panel draws them. The card and the tracks are on the layer; the bars and the
+ * text are drawn every frame. */
+#define CPU_X 60
+#define CPU_Y 960
+#define CPU_W (W - 120)
+#define CPU_H 100
+#define CPU_GAP 20
+#define BAR_H 52
+static int cpu_bar_w(void) { return (CPU_W - 40 - CPU_GAP * (ncpu - 1)) / ncpu; }
+static int cpu_bar_x(int i) { return CPU_X + 20 + i * (cpu_bar_w() + CPU_GAP); }
+#define BAR_Y (CPU_Y + (CPU_H - BAR_H) / 2)
+
+static void cpu_card(void)
+{
+	card(CPU_X, CPU_Y, CPU_W, CPU_H, CARD_R, CARD);
+	for (int i = 0; i < ncpu && i < 8; i++)
+		rrect(cpu_bar_x(i), BAR_Y, cpu_bar_w(), BAR_H, 10, 0x2a3340, 0x2a3340, 1);
+}
+
+static void cpu_bars(void)
+{
+	char v[16];
+	if (ncpu <= 0 || load[0] < 0) {
+		text(CPU_X + 40, BAR_Y + 12, 4, "CPU Load: Not Measured", DIM);
+		return;
+	}
+	for (int i = 0; i < ncpu && i < 8; i++) {
+		int x = cpu_bar_x(i), w = cpu_bar_w(), pct = load[i] < 0 ? 0 : load[i] > 100 ? 100 : load[i];
+		if (pct > 0) {
+			int fw = w * pct / 100;
+			unsigned col = pct >= 80 ? AMBER : BLUE;
+			rrect(x, BAR_Y, fw < 20 ? 20 : fw, BAR_H, 10, col, col, 1);
+		}
+		snprintf(v, sizeof v, "CPU%d %d%%", i, pct);
+		text(x + 16, BAR_Y + 12, 4, v, WHITE);
+	}
+}
+
+/* The readings' cards: three in each of two rows, right of the gauge; the graph's card below them. */
 #define CARD_W 353
 #define CARD_H 170
 #define CARDS_X 740
 #define CARD_GAP 30
-#define CPU_Y 540
-#define CPU_H 260
 static const char *CARD_LABEL[6] = { "CORE VOLTAGE", "TEMPERATURE", "FAN", "MODE", "THROTTLE", "SAMPLE" };
 static int card_x(int i) { return CARDS_X + (i % 3) * (CARD_W + CARD_GAP); }
 static int card_y(int i) { return i < 3 ? 160 : 350; }
-static int bar_x(int i) { return CARDS_X + 40 + (i % 2) * 560; }
-static int bar_y(int i) { return 616 + (i / 2) * (ncpu > 4 ? 50 : 60); }
 
 /* What the layer was drawn for: the status present or not, the levels and the CPUs; another makes a new layer. */
 static int layer_key = -1;
@@ -433,16 +464,11 @@ static void draw(void)
 			gauge_card();
 			for (int i = 0; i < 6; i++)
 				reading_card(card_x(i), card_y(i), CARD_W, CARD_H, CARD_LABEL[i]);
-			card(CARDS_X, CPU_Y, W - 60 - CARDS_X, CPU_H, CARD_R, CARD);
-			text(CARDS_X + 40, CPU_Y + 22, 4, "CPU LOAD", DIM);
-			for (int i = 0; i < ncpu && i < 8; i++)
-				load_bar_track(bar_x(i), bar_y(i), 330, i);
-			if (ncpu <= 4)
-				text(CARDS_X + 40, 748, 3, "Two Minutes Of Clock And Temperature Below", DIM);
+			graph_card();
 			shadow(SEG_X, SEG_Y, SEG_W, SEG_H, SEG_H / 2, 12, 6, 0x000000, 0.45f);
 			rrect(SEG_X, SEG_Y, SEG_W, SEG_H, SEG_H / 2, 0x2b3545, 0x232c39, 1);
 			rrect_border(SEG_X, SEG_Y, SEG_W, SEG_H, SEG_H / 2, 2, EDGE, 1);
-			graph_card();
+			cpu_card();
 		}
 		layer_save();
 		layer_key = key;
@@ -477,8 +503,8 @@ static void draw(void)
 	gauge();
 	snprintf(v, sizeof v, "%d.%03d V", volt_uv / 1000000, volt_uv / 1000 % 1000);
 	reading(card_x(0), card_y(0), CARD_H, v, "Read Only", WHITE);
-	snprintf(v, sizeof v, "%d.%d C", temp_mc / 1000, temp_mc / 100 % 10);
-	snprintf(sub, sizeof sub, "Levels Off At %d C", cap_off / 1000);
+	snprintf(v, sizeof v, "%d.%d %sC", temp_mc / 1000, temp_mc / 100 % 10, PF_DEG);
+	snprintf(sub, sizeof sub, "Levels Off At %d %sC", cap_off / 1000, PF_DEG);
 	reading(card_x(1), card_y(1), CARD_H, v, sub, temp_mc >= cap_off ? RED : temp_mc >= cap_on ? AMBER : WHITE);
 	snprintf(v, sizeof v, "%d", fan);
 	reading(card_x(2), card_y(2), CARD_H, v, "Of 255", WHITE);
@@ -489,9 +515,7 @@ static void draw(void)
 	reading(card_x(4), card_y(4), CARD_H, throttled ? v : "OK", sub, throttled ? RED : GREEN);
 	snprintf(v, sizeof v, "%d", sample);
 	reading(card_x(5), card_y(5), CARD_H, v, "Once A Second", WHITE);
-	if (ncpu > 0 && load[0] >= 0)
-		for (int i = 0; i < ncpu && i < 8; i++)
-			load_bar(bar_x(i), bar_y(i), 330, load[i]);
+	cpu_bars();
 
 	const char *line = message[0] ? message : "";
 	char reason[128];

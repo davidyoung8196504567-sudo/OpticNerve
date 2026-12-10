@@ -470,17 +470,17 @@ def test_power_panel_shows(dvfs, tmp_path):
     assert rc == 0, out
     im = Image.open(png).convert("RGB")
     assert im.getpixel((1000, 100)) == (0x0a, 0x3d, 0x62), "no title bar: the panel is not on the screen"
-    assert im.getpixel((80, im.height - 150)) == (0x3f, 0xa9, 0xf5), "the Auto button is not lit in Auto"
-    # the graph's clock scale: a grid line and a blue label at each of the manager's levels, and only those (the
-    # graph's place as power_panel.c draw() lays it out: TITLE_H 110, two rows of tiles and the loads above it)
-    top, bottom = 660 + 20, im.height - 190 - 20
-    lo, hi = min(LEVELS), max(LEVELS)
-    for v in LEVELS:
-        gy = bottom - (v - lo) * (bottom - top) // (hi - lo)
-        assert im.getpixel((85, gy)) == (0x2a, 0x33, 0x40), f"no grid line at {v} MHz (y {gy})"
-        ly = gy - 30 if v == lo else gy + 8
-        blue = [(x, y) for x in range(90, 260) for y in range(ly, ly + 24) if im.getpixel((x, y)) == (0x3f, 0xa9, 0xf5)]
-        assert blue, f"no label at {v} MHz (y {ly})"
+    r, g, b = im.getpixel((100, 888))   # the Auto segment of the levels' pill (SEG_X 60, SEG_Y 840, SEG_H 96)
+    assert b >= 0xd0 and r < 0x60, f"the Auto button is not lit in Auto: {(r, g, b)}"
+    # the graph right of the gauge, as power_panel.c lays it out (GRAPH_X 740, GRAPH_Y 540, GRAPH_H 260): grid lines
+    # at the top, middle and bottom of the plot (y 610, 693, 776), the top and bottom ones labelled in grey
+    for gy in (610, 693, 776):
+        assert im.getpixel((772, gy)) == (0x2a, 0x33, 0x40), f"no grid line at y {gy}"
+    for ly in (620, 746):
+        grey = [(x, y) for x in range(776, 1100) for y in range(ly, ly + 30) if im.getpixel((x, y)) == (0x8a, 0x96, 0xa6)]
+        assert grey, f"no scale label at y {ly}"
+    # the CPUs' row along the bottom (CPU_Y 960): the right end of CPU0's track (unfilled below about 97 per cent)
+    assert im.getpixel((495, 1010)) == (0x2a, 0x33, 0x40), "no CPU bar track in the bottom row"
 
 
 def test_power_panel_while_the_boot_start_is_pending(dvfs, tmp_path):
@@ -520,10 +520,11 @@ def test_power_panel_click(dvfs):
     rc, out = ssh(f"cd {dvfs} && (nohup ./power_panel 60 > pp.log 2>&1 < /dev/null &) > /dev/null 2>&1 < /dev/null; sleep 3")
     assert rc == 0, out
     try:
-        # the buttons: Auto then the levels, in a row 170 px above the bottom of a 1920 x 1080 screen
-        w = (1920 - 120 - 30 * len(LEVELS)) // (len(LEVELS) + 1)
-        x = 60 + 2 * (w + 30) + w // 2   # the second level
-        rc, out = run([sys.executable, str(TOOLS / "vnc_input.py"), "-", "-", f"click:{x},970",
+        # the buttons: Auto then the levels, the segments of one pill (SEG_X 60, SEG_Y 840, SEG_W 1800, SEG_H 96) on a
+        # 1920 x 1080 screen, as power_panel.c layout_buttons() places them
+        w = (1800 - 12) // (len(LEVELS) + 1)
+        x = 66 + 2 * w + w // 2   # the second level
+        rc, out = run([sys.executable, str(TOOLS / "vnc_input.py"), "-", "-", f"click:{x},888",
                        "move:1000,600", "wait:2"], timeout=60)
         assert rc == 0, out
         e = ext(dvfs)

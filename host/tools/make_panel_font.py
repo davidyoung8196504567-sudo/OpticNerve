@@ -6,8 +6,8 @@
 NAME is the font's name for the header, SOURCE where the font file came from (both recorded in the header). Each
 panel `scale` used (2, 3, 5, 6, 8, 10, 12) becomes a size whose capital height is 7 x scale pixels, the height of the
 old 5x7 font, so positions on the panels stay as they were. Glyphs are 8-bit coverage, cropped to their ink; the
-characters are those the panels draw (letters, digits, + - : . ( ) and space; at scale 12, the counter's digits and
-minus sign only). --weight sets the Weight axis of a variable font; a font without one is an error. Needs Pillow. The
+characters are those the panels draw (letters, digits, + - : . ( ) % / and space, and the degree sign as the byte \\xb0,
+PF_DEG in C; at scale 12, the counter's digits and minus sign only). --weight sets the Weight axis of a variable font; a font without one is an error. Needs Pillow. The
 output is deterministic for a given font file and Pillow/FreeType version, which the header records along with the
 font file's SHA-256 and copyright. The glyphs are a Modified Version of the font in the sense of the SIL Open Font
 License, so the header says it is under that licence (agent/demo/OFL.txt), not the repository's MIT licence.
@@ -24,7 +24,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont, features
 
-CHARS = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz+-:.()"
+CHARS = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz+-:.()%/°"   # new ones at the end
 SCALES = (2, 3, 5, 6, 8, 10, 12)
 ONLY = {12: " 0123456789-"}   # scale 12 is the demo panel's counter only: other characters have an advance, no ink
 TRACK = 0.04   # extra space after each letter, as a fraction of the capital height (mixed case needs little)
@@ -108,6 +108,8 @@ def main(a):
             glyphs.append((adv, box[0] + ink[0], box[1] + ink[1] + cap, im.width, im.height, len(alpha)))
             alpha += im.tobytes()
         sizes.append((sc, px, track, glyphs))
+    # the C string of CHARS in ASCII: others as Latin-1 escapes, each ending its literal (\xb0C would be one escape)
+    c_chars = "".join(ch if ord(ch) < 128 else f'\\x{ord(ch):02x}" "' for ch in CHARS).removesuffix('" "')
     lines = [
         f"/* {Path(out).name}: {name} rendered for agent/demo/panel_draw.h by host/tools/make_panel_font.py.",
         " * Generated: do not edit.",
@@ -119,7 +121,8 @@ def main(a):
         " * SIL Open Font License, Version 1.1 (agent/demo/OFL.txt), not under the MIT licence of the rest of the",
         " * repository. */",
         f'#define PF_NAME "{name}"',
-        f'static const char PF_CHARS[] = "{CHARS}";',
+        f'static const char PF_CHARS[] = "{c_chars}";',
+        '#define PF_DEG "\\xb0" /* the degree sign in PF_CHARS; not in a printf format (the target reads one as UTF-8): pass it to %s */',
         f"static const unsigned char PF_ALPHA[{len(alpha)}] = {{",
     ]
     for i in range(0, len(alpha), 32):
@@ -128,12 +131,12 @@ def main(a):
     for sc, px, track, glyphs in sizes:
         lines.append(f"static const struct pf_glyph PF_G{sc}[] = {{ /* {px} px, capitals {7 * sc} px, +{track} px */")
         for ch, (adv, x0, y0, w, h, off) in zip(CHARS, glyphs):
-            lines.append(f"\t{{ {adv}, {x0}, {y0}, {w}, {h}, {off} }}, /* {ch!r} */")
+            lines.append(f"\t{{ {adv}, {x0}, {y0}, {w}, {h}, {off} }}, /* {ascii(ch)} */")
         lines.append("};")
     lines.append("static const struct pf_size PF_SIZES[] = {")
     lines += [f"\t{{ {sc}, PF_G{sc} }}," for sc, *_ in sizes]
     lines.append("};")
-    Path(out).write_text("\n".join(lines) + "\n", newline="\n")
+    Path(out).write_text("\n".join(lines) + "\n", encoding="ascii", newline="\n")
     print(f"{out}: {len(alpha)} bytes of glyphs, sizes " + ", ".join(f"{sc}:{px}px" for sc, px, *_ in sizes))
 
 
