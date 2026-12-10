@@ -281,7 +281,7 @@ static void press(const struct button *b)
 }
 
 /* The layout of the host's panel (host/dvfs_panel/dvfs_panel.py, David, 2026-12-10), at the screen's size: under the
- * title bar six tiles in two rows of three (the clock, mode, throttle, fan, voltage and temperature), a row of the
+ * title bar six tiles in two rows of three (the clock, mode, throttle, temperature, voltage and fan), a row of the
  * CPUs' loads, two minutes of clock and temperature, the levels as a row of buttons, and a line for messages. Flat
  * tiles and buttons in the host panel's colours. What does not change from sample to sample is on the layer. */
 #define MARGIN 40
@@ -291,7 +291,7 @@ static void press(const struct button *b)
 #define TILE_W ((W - 2 * MARGIN - 2 * GAP) / 3)
 static int tile_x(int i) { return MARGIN + (i % 3) * (TILE_W + GAP); }
 static int tile_y(int i) { return TILE_Y + (i / 3) * (TILE_H + GAP); }
-static const char *TILE_LABEL[6] = { "ARM CLOCK", "MODE", "THROTTLE", "FAN", "CORE VOLTAGE", "TEMPERATURE" };
+static const char *TILE_LABEL[6] = { "ARM CLOCK", "MODE", "THROTTLE", "TEMPERATURE", "CORE VOLTAGE", "FAN" };
 
 /* A tile: its name small above (on the layer), the value large and a line about it small below (every frame). */
 static void tile_card(int i)
@@ -491,10 +491,10 @@ static void draw(void)
 	tile(4, v, "Read Only", GREEN);
 	snprintf(v, sizeof v, "%d.%d %sC", temp_mc / 1000, temp_mc / 100 % 10, PF_DEG);
 	snprintf(sub, sizeof sub, "Levels Off At %d %sC", cap_off / 1000, PF_DEG);
-	tile(5, v, sub, temp_mc >= cap_on ? RED : AMBER);
+	tile(3, v, sub, temp_mc >= cap_on ? RED : AMBER);
 	snprintf(v, sizeof v, "%d%%", fan * 100 / 255);
 	snprintf(sub, sizeof sub, "%d Of 255", fan);
-	tile(3, fan >= 0 ? v : "-", fan >= 0 ? sub : "", FANC);
+	tile(5, fan >= 0 ? v : "-", fan >= 0 ? sub : "", FANC);
 	snprintf(sub, sizeof sub, "Level %d%s", level, semi ? (controller_pid == getpid() ? " (This Panel)" : " (Other Client)") : "");
 	tile(1, semi ? "Fixed" : "Auto", sub, WHITE);
 	snprintf(v, sizeof v, "0x%x", throttled);

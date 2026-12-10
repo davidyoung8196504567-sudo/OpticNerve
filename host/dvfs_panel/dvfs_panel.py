@@ -235,10 +235,10 @@ class Panel:
         tiles.pack(fill="x", padx=12)
         self.tile = {}
         for i, (key, label) in enumerate([("clock", "ARM clock"), ("mode", "Mode"), ("thr", "Throttle"),
-                                          ("fan", "Fan"), ("volt", "Core voltage"), ("temp", "Temperature")]):
+                                          ("temp", "Temperature"), ("volt", "Core voltage"), ("fan", "Fan")]):
             f = tk.Frame(tiles, bg=PANEL, padx=12, pady=8)
             f.grid(row=i // 3, column=i % 3, sticky="nsew", padx=4, pady=4)
-            tiles.columnconfigure(i % 3, weight=1)
+            tiles.columnconfigure(i % 3, weight=1, uniform="tile")  # three equal columns, whatever the values
             tk.Label(f, text=label.upper(), font=self.small, fg=DIM, bg=PANEL).pack(anchor="w")
             v = tk.Label(f, text="–", font=self.big, fg=FG, bg=PANEL)
             v.pack(anchor="w")
