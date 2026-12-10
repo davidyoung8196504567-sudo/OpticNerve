@@ -743,10 +743,16 @@ def launch_panel_in_front(target):
 
 
 def launch_tile_centres():
-    """Where the launcher panel's tiles are, from its log ("tile NAME at X,Y size WxH"; the last start's win)."""
-    where = {}
+    """Where the launcher panel's tiles are, from its log ("tile NAME at X,Y size WxH"), the last start's only: the log is
+    appended to, and each start's tiles end with "N tiles; panel up" (tiles of an earlier start, such as the ones parked
+    on 2026-12-09, are not on the screen)."""
+    where, up = {}, False
     for l in pi_ssh("rs cat /data/opticnerve/var/launch.log")[1].splitlines():
-        if l.startswith("tile ") and " at " in l:
+        if l.endswith(" tiles; panel up"):
+            up = True
+        elif l.startswith("tile ") and " at " in l:
+            if up:
+                where, up = {}, False
             name, rest = l[5:].rsplit(" at ", 1)
             xy, size = rest.split(" size ")
             (x, y), (w, h) = map(int, xy.split(",")), map(int, size.split("x"))
@@ -816,7 +822,9 @@ def test_launch_panel(target, tmp_path):
     qnxuser = pi_ssh("id -u qnxuser")[1].strip()
     panel = [SH, str(TOOLS / "launch_panel.sh")]
     apps = {"Terminal": ("usr/bin/st", lambda rgb: max(rgb) < 25),                                 # a black window
-            "Gears": ("usr/bin/gles3-gears", lambda rgb: rgb[2] > 150 and rgb[2] > 2 * max(rgb[:2]))}   # mostly blue
+            # mostly blue: blue the largest channel; the turning red gear can cover much of the thumbnail (blue 140 in
+            # the run of 2026-12-10), the launcher's (43, 50, 64) and the grey switcher's (102, 104, 98) are not
+            "Gears": ("usr/bin/gles3-gears", lambda rgb: rgb[2] > 110 and rgb[2] > max(rgb[:2]) + 50)}
 
     def click(xy):
         tool_click(target, xy)
