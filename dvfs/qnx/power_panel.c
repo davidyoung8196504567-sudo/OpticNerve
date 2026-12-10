@@ -35,11 +35,11 @@
 #define CLOSE_X (W - TITLE_H)
 #define HIST 120
 #define MAXLV 5
-#define SEG_X 60 /* the level buttons: one pill of segments along the bottom */
-#define SEG_Y 840
-#define SEG_W (W - 120)
-#define SEG_H 96
-#define CARD 0x1b222c
+#define BTN_Y (H - 160) /* the level buttons: a row along the bottom, Auto first */
+#define BTN_H 96
+#define BG 0x10141a /* the host panel's colours */
+#define PANEL 0x1b222c
+#define GRID 0x2a3340
 #define DIM 0x8a96a6
 #define BLUE 0x3fa9f5
 #define AMBER 0xf5a623
@@ -74,14 +74,14 @@ static double now_s(void)
 static void layout_buttons(void)
 {
 	nbuttons = nlevels + 1;
-	/* the segments of one pill along the bottom (SEG_X, SEG_Y, SEG_W x SEG_H), 6 px inside its edge */
-	int w = (SEG_W - 12) / nbuttons;
+	/* one row along the bottom, 40 px in from the sides, 16 px apart */
+	int w = (W - 80 - 16 * (nbuttons - 1)) / nbuttons;
 	for (int i = 0; i < nbuttons; i++) {
 		struct button *b = &buttons[i];
-		b->x = SEG_X + 6 + i * w;
-		b->y = SEG_Y + 6;
+		b->x = 40 + i * (w + 16);
+		b->y = BTN_Y;
 		b->w = w;
-		b->h = SEG_H - 12;
+		b->h = BTN_H;
 		b->cmd = i == 0 ? -1 : i - 1;
 		if (i == 0)
 			snprintf(b->label, sizeof b->label, "Auto");
@@ -252,17 +252,29 @@ static void press(const struct button *b)
 	read_status();
 }
 
-/* A reading on a card: its name small above (on the layer), the value large (scale 8: a 353 px card takes
- * "0.750 V") and a line about it small below (every frame). */
-static void reading_card(int x, int y, int w, int h, const char *label)
+/* The layout of the host's panel (host/dvfs_panel/dvfs_panel.py, David, 2026-12-10), at the screen's size: under the
+ * title bar six tiles in two rows of three (the clock, voltage, temperature, fan, mode and throttle), a row of the
+ * CPUs' loads, two minutes of clock and temperature, the levels as a row of buttons, and a line for messages. Flat
+ * tiles and buttons in the host panel's colours. What does not change from sample to sample is on the layer. */
+#define MARGIN 40
+#define GAP 16
+#define TILE_Y 136
+#define TILE_H 184
+#define TILE_W ((W - 2 * MARGIN - 2 * GAP) / 3)
+static int tile_x(int i) { return MARGIN + (i % 3) * (TILE_W + GAP); }
+static int tile_y(int i) { return TILE_Y + (i / 3) * (TILE_H + GAP); }
+static const char *TILE_LABEL[6] = { "ARM CLOCK", "CORE VOLTAGE", "TEMPERATURE", "FAN", "MODE", "THROTTLE" };
+
+/* A tile: its name small above (on the layer), the value large and a line about it small below (every frame). */
+static void tile_card(int i)
 {
-	card(x, y, w, h, CARD_R, CARD);
-	text(x + 24, y + 22, 4, label, DIM);
+	fill(tile_x(i), tile_y(i), TILE_W, TILE_H, PANEL);
+	text(tile_x(i) + 28, tile_y(i) + 22, 3, TILE_LABEL[i], DIM);
 }
-static void reading(int x, int y, int h, const char *value, const char *sub, unsigned col)
+static void tile(int i, const char *value, const char *sub, unsigned col)
 {
-	text(x + 24, y + 60, 8, value, col);
-	text(x + 24, y + h - 32, 3, sub, DIM);
+	text(tile_x(i) + 28, tile_y(i) + 62, 8, value, col);
+	text(tile_x(i) + 28, tile_y(i) + TILE_H - 44, 3, sub, DIM);
 }
 
 /* The clock's scale: the manager's lowest and highest levels (2400 to 1500 MHz before its levels are read). */
@@ -280,58 +292,32 @@ static void clock_scale(int *lo, int *hi)
 	}
 }
 
-/* The clock on a card: an arc from the lowest level to the highest, filled to the rate set (the measured one while
- * the manager's rate is unknown, just after a level change), the rate in big digits in the middle. The card, the
- * arc's track, its ticks and its end labels are on the layer; the fill and the numbers are drawn every frame. */
-#define GAUGE_X 60
-#define GAUGE_Y 160
-#define GAUGE_W 640
-#define GAUGE_H 640
-#define GAUGE_CX (GAUGE_X + GAUGE_W / 2)
-#define GAUGE_CY (GAUGE_Y + GAUGE_H / 2 + 10)
-#define GAUGE_R 230
-static const float GAUGE_A0 = 0.75f * (float)M_PI, GAUGE_A1 = 2.25f * (float)M_PI;
+/* The CPUs' loads: one bar each across the screen, its name and load inside it ("CPU0 6%"); amber from 80. */
+#define CPU_Y (TILE_Y + 2 * TILE_H + 2 * GAP)
+#define CPU_H 56
+#define CPU_GAP 20
+static int cpu_bar_w(void) { return (W - 2 * MARGIN - CPU_GAP * (ncpu - 1)) / ncpu; }
+static int cpu_bar_x(int i) { return MARGIN + i * (cpu_bar_w() + CPU_GAP); }
 
-static void gauge_card(void)
+static void cpu_tracks(void)
 {
-	char v[16];
-	int lo, hi;
-	clock_scale(&lo, &hi);
-	card(GAUGE_X, GAUGE_Y, GAUGE_W, GAUGE_H, CARD_R, CARD);
-	text(GAUGE_X + 40, GAUGE_Y + 30, 4, "ARM CLOCK", DIM);
-	arc_aa(GAUGE_CX, GAUGE_CY, GAUGE_R, 34, GAUGE_A0, GAUGE_A1, 0x2a3340, 0x2a3340, 1);
-	for (int i = 0; i <= 9; i++) { /* ticks inside the arc */
-		float a = GAUGE_A0 + i * (GAUGE_A1 - GAUGE_A0) / 9;
-		line_aa(GAUGE_CX + (GAUGE_R - 32) * cosf(a), GAUGE_CY + (GAUGE_R - 32) * sinf(a),
-			GAUGE_CX + (GAUGE_R - 44) * cosf(a), GAUGE_CY + (GAUGE_R - 44) * sinf(a), 3, DIM, 1);
-	}
-	snprintf(v, sizeof v, "%d", lo);
-	text_c(GAUGE_CX + (int)(GAUGE_R * cosf(GAUGE_A0)), GAUGE_CY + (int)(GAUGE_R * sinf(GAUGE_A0)) + 24, 3, v, DIM);
-	snprintf(v, sizeof v, "%d", hi);
-	text_c(GAUGE_CX + (int)(GAUGE_R * cosf(GAUGE_A1)), GAUGE_CY + (int)(GAUGE_R * sinf(GAUGE_A1)) + 24, 3, v, DIM);
-	text_c(GAUGE_CX, GAUGE_CY + 40, 5, "MHz", DIM);
+	for (int i = 0; i < ncpu && i < 8; i++)
+		fill(cpu_bar_x(i), CPU_Y, cpu_bar_w(), CPU_H, PANEL);
 }
 
-static void gauge(void)
+static void cpu_bars(void)
 {
-	char v[32];
-	int lo, hi;
-	clock_scale(&lo, &hi);
-	long shown = rate_hz > 0 ? rate_hz : measured_hz;
-	float frac = clamp01((shown / 1000000.0f - lo) / (float)(hi - lo));
-	if (frac > 0.01f) {
-		float a1 = GAUGE_A0 + frac * (GAUGE_A1 - GAUGE_A0);
-		arc_aa(GAUGE_CX, GAUGE_CY, GAUGE_R, 34 + 36, GAUGE_A0, a1, BLUE, BLUE, 0.06f); /* a glow in two bands */
-		arc_aa(GAUGE_CX, GAUGE_CY, GAUGE_R, 34 + 16, GAUGE_A0, a1, BLUE, BLUE, 0.1f);
-		arc_aa(GAUGE_CX, GAUGE_CY, GAUGE_R, 34, GAUGE_A0, a1, 0x2f9bff, 0x4df2e6, 1);
+	char v[16];
+	if (ncpu <= 0 || load[0] < 0) {
+		text(MARGIN, CPU_Y + 18, 3, "CPU Load: Not Measured", DIM);
+		return;
 	}
-	if (rate_hz > 0)
-		snprintf(v, sizeof v, "%ld", rate_hz / 1000000);
-	else
-		snprintf(v, sizeof v, "-"); /* unknown until the manager's next sample */
-	text_c(GAUGE_CX, GAUGE_CY - 62, 12, v, 0xffffff);
-	snprintf(v, sizeof v, "Measured %ld MHz", measured_hz / 1000000);
-	text_c(GAUGE_CX, GAUGE_CY + 95, 4, v, 0x7fe0a0);
+	for (int i = 0; i < ncpu && i < 8; i++) {
+		int x = cpu_bar_x(i), pct = load[i] < 0 ? 0 : load[i] > 100 ? 100 : load[i];
+		fill(x, CPU_Y, cpu_bar_w() * pct / 100, CPU_H, pct >= 80 ? AMBER : BLUE);
+		snprintf(v, sizeof v, "CPU%d %d%%", i, pct);
+		text(x + 14, CPU_Y + 18, 3, v, WHITE);
+	}
 }
 
 static int map(int v, int lo, int hi, int top, int bottom)
@@ -343,40 +329,35 @@ static int map(int v, int lo, int hi, int top, int bottom)
 	return bottom - (v - lo) * (bottom - top) / (hi - lo);
 }
 
-/* Two minutes of the clock (blue, on the levels' scale) and the temperature (orange, 30 to 80 C) as lines on a
- * card right of the gauge, the newest sample at the right, as the host's panel (host/dvfs_panel) draws them: grid
- * lines at the top, middle and bottom, the top and bottom ones labelled with both scales. The card, the grid and the
- * labels are on the layer; the lines are drawn every frame. */
-#define GRAPH_X 740
-#define GRAPH_Y 540
-#define GRAPH_W (W - 60 - GRAPH_X)
-#define GRAPH_H 260
-#define PLOT_X0 (GRAPH_X + 30)
-#define PLOT_X1 (GRAPH_X + GRAPH_W - 30)
-#define PLOT_Y0 (GRAPH_Y + 70)
-#define PLOT_Y1 (GRAPH_Y + GRAPH_H - 24)
+/* Two minutes of the clock (blue, on the levels' scale) and the temperature (amber, 30 to 80 C), the newest sample
+ * at the right: grid lines at the top, middle and bottom, the top and bottom ones labelled with both scales. */
+#define GRAPH_Y (CPU_Y + CPU_H + GAP)
+#define GRAPH_H (BTN_Y - GAP - GRAPH_Y)
+#define GPAD 48
+#define PLOT_X0 (MARGIN + GPAD)
+#define PLOT_X1 (W - MARGIN - GPAD)
+#define PLOT_Y0 (GRAPH_Y + GPAD)
+#define PLOT_Y1 (GRAPH_Y + GRAPH_H - GPAD / 2)
 
 static void graph_card(void)
 {
 	char v[48];
 	int lo, hi;
 	clock_scale(&lo, &hi);
-	card(GRAPH_X, GRAPH_Y, GRAPH_W, GRAPH_H, CARD_R, CARD);
-	text(GRAPH_X + 40, GRAPH_Y + 22, 4, "LAST TWO MINUTES", DIM);
-	int tw = text_width(3, "Temperature");
-	text_r(PLOT_X1, GRAPH_Y + 26, 3, "Temperature", AMBER);
-	text_r(PLOT_X1 - tw - 24, GRAPH_Y + 26, 3, "Clock", BLUE);
+	fill(MARGIN, GRAPH_Y, W - 2 * MARGIN, GRAPH_H, PANEL);
 	for (int k = 0; k < 3; k++)
-		fill(PLOT_X0, PLOT_Y0 + k * (PLOT_Y1 - PLOT_Y0) / 2, PLOT_X1 - PLOT_X0, 2, 0x2a3340);
+		fill(PLOT_X0, PLOT_Y0 + k * (PLOT_Y1 - PLOT_Y0) / 2, PLOT_X1 - PLOT_X0, 2, GRID);
 	snprintf(v, sizeof v, "%d MHz / 80 %sC", hi, PF_DEG);
-	text(PLOT_X0 + 6, PLOT_Y0 + 10, 3, v, DIM);
+	text(PLOT_X0 + 6, PLOT_Y0 - 30, 3, v, DIM);
 	snprintf(v, sizeof v, "%d MHz / 30 %sC", lo, PF_DEG);
 	text(PLOT_X0 + 6, PLOT_Y1 - 30, 3, v, DIM);
+	text_r(PLOT_X1, GRAPH_Y + 14, 3, "Clock", BLUE);
+	text_r(PLOT_X1 - text_width(3, "Clock") - 20, GRAPH_Y + 14, 3, "Temperature", AMBER);
 }
 
 static void graph(void)
 {
-	int lo, hi, x0 = PLOT_X0, w = PLOT_X1 - PLOT_X0;
+	int lo, hi, w = PLOT_X1 - PLOT_X0;
 	clock_scale(&lo, &hi);
 	for (int s = 0; s < 2; s++) {
 		int prev = -1, prev_x = 0;
@@ -386,10 +367,10 @@ static void graph(void)
 				prev = -1;
 				continue;
 			}
-			int px = x0 + (HIST - nhist + i) * w / (HIST - 1);
+			int px = PLOT_X0 + (HIST - nhist + i) * w / (HIST - 1);
 			int py = s ? map(v, 30000, 80000, PLOT_Y0, PLOT_Y1) : map(v, lo, hi, PLOT_Y0, PLOT_Y1);
 			if (prev >= 0)
-				line_aa(prev_x, prev, px, py, 3.5f, s ? AMBER : BLUE, 1);
+				line_aa(prev_x, prev, px, py, 3, s ? AMBER : BLUE, 1);
 			else
 				disc(px, py, 2, s ? AMBER : BLUE, 1);
 			prev = py;
@@ -397,54 +378,6 @@ static void graph(void)
 		}
 	}
 }
-
-/* The CPUs' loads: one row of bars on a card along the bottom, below the levels, each bar with its name and load
- * inside it ("CPU0 6%") as the host's panel draws them. The card and the tracks are on the layer; the bars and the
- * text are drawn every frame. */
-#define CPU_X 60
-#define CPU_Y 960
-#define CPU_W (W - 120)
-#define CPU_H 100
-#define CPU_GAP 20
-#define BAR_H 52
-static int cpu_bar_w(void) { return (CPU_W - 40 - CPU_GAP * (ncpu - 1)) / ncpu; }
-static int cpu_bar_x(int i) { return CPU_X + 20 + i * (cpu_bar_w() + CPU_GAP); }
-#define BAR_Y (CPU_Y + (CPU_H - BAR_H) / 2)
-
-static void cpu_card(void)
-{
-	card(CPU_X, CPU_Y, CPU_W, CPU_H, CARD_R, CARD);
-	for (int i = 0; i < ncpu && i < 8; i++)
-		rrect(cpu_bar_x(i), BAR_Y, cpu_bar_w(), BAR_H, 10, 0x2a3340, 0x2a3340, 1);
-}
-
-static void cpu_bars(void)
-{
-	char v[16];
-	if (ncpu <= 0 || load[0] < 0) {
-		text(CPU_X + 40, BAR_Y + 12, 4, "CPU Load: Not Measured", DIM);
-		return;
-	}
-	for (int i = 0; i < ncpu && i < 8; i++) {
-		int x = cpu_bar_x(i), w = cpu_bar_w(), pct = load[i] < 0 ? 0 : load[i] > 100 ? 100 : load[i];
-		if (pct > 0) {
-			int fw = w * pct / 100;
-			unsigned col = pct >= 80 ? AMBER : BLUE;
-			rrect(x, BAR_Y, fw < 20 ? 20 : fw, BAR_H, 10, col, col, 1);
-		}
-		snprintf(v, sizeof v, "CPU%d %d%%", i, pct);
-		text(x + 16, BAR_Y + 12, 4, v, WHITE);
-	}
-}
-
-/* The readings' cards: three in each of two rows, right of the gauge; the graph's card below them. */
-#define CARD_W 353
-#define CARD_H 170
-#define CARDS_X 740
-#define CARD_GAP 30
-static const char *CARD_LABEL[6] = { "CORE VOLTAGE", "TEMPERATURE", "FAN", "MODE", "THROTTLE", "SAMPLE" };
-static int card_x(int i) { return CARDS_X + (i % 3) * (CARD_W + CARD_GAP); }
-static int card_y(int i) { return i < 3 ? 160 : 350; }
 
 /* What the layer was drawn for: the status present or not, the levels and the CPUs; another makes a new layer. */
 static int layer_key = -1;
@@ -456,19 +389,15 @@ static void draw(void)
 	clock_scale(&lo, &hi);
 	int key = have_status ? 1 + nlevels * 2 + ncpu * 16 + (lo + hi) * 256 : 0;
 	if (key != layer_key || !layer_restore()) { /* the parts that do not change from sample to sample, drawn once */
-		fill(0, 0, W, H, 0x10141a); /* tests/regression/test_target.py front_panel() tells this panel by it */
+		fill(0, 0, W, H, BG); /* tests/regression/test_target.py front_panel() tells this panel by it */
 		title_bar(TITLE_H, 0);
 		text(60, 27, 8, "Raspberry Pi 5 Power", 0xffffff);
 		text_r(CLOSE_X - 40, 38, 3, "DVFS Manager dvfsmgr-rpi5", 0x7fe0a0);
 		if (have_status) {
-			gauge_card();
 			for (int i = 0; i < 6; i++)
-				reading_card(card_x(i), card_y(i), CARD_W, CARD_H, CARD_LABEL[i]);
+				tile_card(i);
+			cpu_tracks();
 			graph_card();
-			shadow(SEG_X, SEG_Y, SEG_W, SEG_H, SEG_H / 2, 12, 6, 0x000000, 0.45f);
-			rrect(SEG_X, SEG_Y, SEG_W, SEG_H, SEG_H / 2, 0x2b3545, 0x232c39, 1);
-			rrect_border(SEG_X, SEG_Y, SEG_W, SEG_H, SEG_H / 2, 2, EDGE, 1);
-			cpu_card();
 		}
 		layer_save();
 		layer_key = key;
@@ -500,22 +429,34 @@ static void draw(void)
 		}
 		return;
 	}
-	gauge();
+	snprintf(v, sizeof v, "%ld MHz", rate_hz / 1000000);
+	snprintf(sub, sizeof sub, "Measured %ld MHz", measured_hz / 1000000);
+	tile(0, rate_hz > 0 ? v : "-", sub, WHITE);
 	snprintf(v, sizeof v, "%d.%03d V", volt_uv / 1000000, volt_uv / 1000 % 1000);
-	reading(card_x(0), card_y(0), CARD_H, v, "Read Only", WHITE);
+	tile(1, v, "Read Only", WHITE);
 	snprintf(v, sizeof v, "%d.%d %sC", temp_mc / 1000, temp_mc / 100 % 10, PF_DEG);
 	snprintf(sub, sizeof sub, "Levels Off At %d %sC", cap_off / 1000, PF_DEG);
-	reading(card_x(1), card_y(1), CARD_H, v, sub, temp_mc >= cap_off ? RED : temp_mc >= cap_on ? AMBER : WHITE);
-	snprintf(v, sizeof v, "%d", fan);
-	reading(card_x(2), card_y(2), CARD_H, v, "Of 255", WHITE);
+	tile(2, v, sub, temp_mc >= cap_off ? RED : temp_mc >= cap_on ? AMBER : WHITE);
+	snprintf(v, sizeof v, "%d%%", fan * 100 / 255);
+	snprintf(sub, sizeof sub, "%d Of 255", fan);
+	tile(3, fan >= 0 ? v : "-", fan >= 0 ? sub : "", WHITE);
 	snprintf(sub, sizeof sub, "Level %d%s", level, semi ? (controller_pid == getpid() ? " (This Panel)" : " (Other Client)") : "");
-	reading(card_x(3), card_y(3), CARD_H, semi ? "Fixed" : "Auto", semi ? sub : "Set By The Manager", BLUE);
+	tile(4, semi ? "Fixed" : "Auto", sub, WHITE);
 	snprintf(v, sizeof v, "0x%x", throttled);
 	snprintf(sub, sizeof sub, "Firmware %s", fw_state);
-	reading(card_x(4), card_y(4), CARD_H, throttled ? v : "OK", sub, throttled ? RED : GREEN);
-	snprintf(v, sizeof v, "%d", sample);
-	reading(card_x(5), card_y(5), CARD_H, v, "Once A Second", WHITE);
+	tile(5, throttled ? v : "OK", sub, throttled ? RED : GREEN);
 	cpu_bars();
+	graph();
+
+	/* the levels: Auto and a button a level, the one held (or Auto) lit, a pressed one darker, one the manager does
+	 * not allow (lowest only) dimmed */
+	for (int i = 0; i < nbuttons; i++) {
+		const struct button *b = &buttons[i];
+		int on = (b->cmd < 0 && !semi) || (semi && b->cmd == level);
+		int off = b->cmd >= 0 && b->cmd < allowed_from;
+		fill(b->x, b->y, b->w, b->h, i == pressed ? 0x2b6cb0 : on ? BLUE : PANEL);
+		text_c(b->x + b->w / 2, b->y + (b->h - 28) / 2, 4, b->label, on ? BG : off ? DIM : WHITE);
+	}
 
 	const char *line = message[0] ? message : "";
 	char reason[128];
@@ -526,21 +467,7 @@ static void draw(void)
 				*p = ' ';
 		line = reason;
 	}
-	text(60, 808, 3, line, AMBER);
-
-	/* the levels: one pill of segments (on the layer), the level held (or Auto) lit, a pressed one darker, one the
-	 * manager does not allow (lowest only) dimmed */
-	for (int i = 0; i < nbuttons; i++) {
-		const struct button *b = &buttons[i];
-		int on = (b->cmd < 0 && !semi) || (semi && b->cmd == level);
-		int off = b->cmd >= 0 && b->cmd < allowed_from;
-		if (i == pressed)
-			rrect(b->x, b->y, b->w, b->h, b->h / 2, 0x2b6cb0, 0x2b6cb0, 1);
-		else if (on)
-			rrect(b->x, b->y, b->w, b->h, b->h / 2, 0x4fb0ff, 0x1f7fd8, 1);
-		text_c(b->x + b->w / 2, b->y + (b->h - 35) / 2, 5, b->label, on || i == pressed ? 0xffffff : off ? 0x5a6676 : 0xd0d8e2);
-	}
-	graph();
+	text(MARGIN, BTN_Y + BTN_H + 14, 3, line, AMBER);
 }
 
 int main(int argc, char **argv)
