@@ -234,8 +234,8 @@ class Panel:
         tiles = tk.Frame(root, bg=BG)
         tiles.pack(fill="x", padx=12)
         self.tile = {}
-        for i, (key, label) in enumerate([("clock", "ARM clock"), ("mode", "Mode"), ("temp", "Temperature"),
-                                          ("fan", "Fan"), ("volt", "Core voltage"), ("thr", "Throttle")]):
+        for i, (key, label) in enumerate([("clock", "ARM clock"), ("mode", "Mode"), ("thr", "Throttle"),
+                                          ("fan", "Fan"), ("volt", "Core voltage"), ("temp", "Temperature")]):
             f = tk.Frame(tiles, bg=PANEL, padx=12, pady=8)
             f.grid(row=i // 3, column=i % 3, sticky="nsew", padx=4, pady=4)
             tiles.columnconfigure(i % 3, weight=1)
