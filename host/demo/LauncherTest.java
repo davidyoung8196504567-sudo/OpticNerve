@@ -136,12 +136,17 @@ public class LauncherTest {
         return said.toString();
     }
 
-    // The panel's tiles and where they are, from its log ("tile NAME at X,Y size WxH"; the last start's win).
+    // The panel's tiles and where they are, from its log ("tile NAME at X,Y size WxH"), the last start's only: the log
+    // is appended to, and each start's tiles end with "N tiles; panel up" (tiles of an earlier start, such as the
+    // ones parked on 2026-12-09, are not on the screen).
     static Map<String, int[]> tiles() throws Exception {
         Map<String, int[]> where = new LinkedHashMap<>();
         java.util.regex.Pattern p = java.util.regex.Pattern.compile("^tile (.+) at (\\d+),(\\d+) size (\\d+)x(\\d+)$");
-        for (String l : sh("rs grep '^tile ' /data/opticnerve/var/launch.log").split("\n")) {
+        boolean up = false;
+        for (String l : sh("rs grep -e '^tile ' -e ' tiles; panel up$' /data/opticnerve/var/launch.log").split("\n")) {
+            if (l.trim().endsWith(" tiles; panel up")) { up = true; continue; }
             java.util.regex.Matcher m = p.matcher(l.trim());
+            if (m.matches() && up) { where.clear(); up = false; }
             if (m.matches())
                 where.put(m.group(1), new int[] {Integer.parseInt(m.group(2)), Integer.parseInt(m.group(3)),
                         Integer.parseInt(m.group(4)), Integer.parseInt(m.group(5))});
