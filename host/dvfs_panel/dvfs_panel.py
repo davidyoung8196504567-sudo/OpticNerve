@@ -386,11 +386,14 @@ class Panel:
         c.delete("all")
         w, h = max(c.winfo_width(), 200), max(c.winfo_height(), 100)
         pad = 24
-        for frac, label in ((0, "2400 MHz / 80 °C / 1.00 V / 100 %"), (0.5, ""), (1, "1500 MHz / 30 °C / 0.70 V / 0 %")):
+        for frac, ends in ((0, ("2400 MHz", "80 °C", "1.00 V", "100 %")), (0.5, ()),
+                           (1, ("1500 MHz", "30 °C", "0.70 V", "0 %"))):
             y = pad + (h - 2 * pad) * frac
             c.create_line(pad, y, w - pad, y, fill="#2a3340")
-            if label:
-                c.create_text(pad + 4, y - 8, text=label, anchor="w", fill=DIM, font=self.small)
+            x = pad + 4  # the four series' ends, each in its line's colour, " / " between them in grey
+            for i, end in enumerate(ends):
+                for text, col in (((" / ", DIM),) if i else ()) + ((end, SERIES_LEGEND[i][1]),):
+                    x = c.bbox(c.create_text(x, y - 8, text=text, anchor="w", fill=col, font=self.small))[2]
         x = w - pad  # the legend, right to left
         for name, col in reversed(SERIES_LEGEND):
             x = c.bbox(c.create_text(x, 12, text=name, anchor="e", fill=col, font=self.small))[0] - 10

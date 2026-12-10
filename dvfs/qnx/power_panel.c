@@ -371,18 +371,34 @@ static const unsigned SERIES_COL[NSERIES] = { BLUE, AMBER, GREEN, FANC };
 #define PLOT_Y0 (GRAPH_Y + GPAD)
 #define PLOT_Y1 (GRAPH_Y + GRAPH_H - GPAD / 2)
 
+/* A scale label: the four series' ends, each in its line's colour, " / " between them in grey. */
+static void scale_label(int y, const char *const end[NSERIES])
+{
+	int x = PLOT_X0 + 6;
+	for (int s = 0; s < NSERIES; s++) {
+		if (s) {
+			text(x, y, 3, " / ", DIM);
+			x += text_width(3, " / ");
+		}
+		text(x, y, 3, end[s], SERIES_COL[s]);
+		x += text_width(3, end[s]);
+	}
+}
+
 static void graph_card(void)
 {
-	char v[64];
+	char top[24], bottom[24], deg80[16], deg30[16];
 	int lo, hi;
 	clock_scale(&lo, &hi);
 	fill(MARGIN, GRAPH_Y, W - 2 * MARGIN, GRAPH_H, PANEL);
 	for (int k = 0; k < 3; k++)
 		fill(PLOT_X0, PLOT_Y0 + k * (PLOT_Y1 - PLOT_Y0) / 2, PLOT_X1 - PLOT_X0, 2, GRID);
-	snprintf(v, sizeof v, "%d MHz / 80 %sC / 1.00 V / 100%%", hi, PF_DEG);
-	text(PLOT_X0 + 6, PLOT_Y0 - 30, 3, v, DIM);
-	snprintf(v, sizeof v, "%d MHz / 30 %sC / 0.70 V / 0%%", lo, PF_DEG);
-	text(PLOT_X0 + 6, PLOT_Y1 - 30, 3, v, DIM);
+	snprintf(top, sizeof top, "%d MHz", hi);
+	snprintf(bottom, sizeof bottom, "%d MHz", lo);
+	snprintf(deg80, sizeof deg80, "80 %sC", PF_DEG);
+	snprintf(deg30, sizeof deg30, "30 %sC", PF_DEG);
+	scale_label(PLOT_Y0 - 30, (const char *const[NSERIES]){ top, deg80, "1.00 V", "100%" });
+	scale_label(PLOT_Y1 - 30, (const char *const[NSERIES]){ bottom, deg30, "0.70 V", "0%" });
 	int x = PLOT_X1; /* the legend, right to left */
 	for (int s = NSERIES - 1; s >= 0; s--) {
 		text_r(x, GRAPH_Y + 14, 3, SERIES_NAME[s], SERIES_COL[s]);
