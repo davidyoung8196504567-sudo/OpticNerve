@@ -333,13 +333,16 @@ class Panel:
                                        num("fan"))
         level, allowed = num("level"), num("allowed_from", 0)
         mode = s.get("mode", "?")
+        # the clock, voltage, temperature and fan in their graph lines' colours; the temperature red from cap_on (the
+        # manager's lower threshold), since orange is its colour below it
         self.set_tile("clock", f"{rate // 1000000} MHz" if rate >= 0 else "?",
-                      f"measured {meas / 1e6:.0f} MHz" if meas >= 0 else "")
-        self.set_tile("volt", f"{volt / 1e6:.3f} V" if volt >= 0 else "?", "read only")
-        tcol = BAD if temp >= num("cap_off_mc", 70000) else WARN if temp >= num("cap_on_mc", 65000) else FG
+                      f"measured {meas / 1e6:.0f} MHz" if meas >= 0 else "", ACCENT)
+        self.set_tile("volt", f"{volt / 1e6:.3f} V" if volt >= 0 else "?", "read only", GOOD)
+        tcol = BAD if temp >= num("cap_on_mc", 65000) else WARN
         self.set_tile("temp", f"{temp / 1000:.1f} °C" if temp >= 0 else "?",
                       f"levels off at {num('cap_off_mc', 70000) // 1000} °C", tcol)
-        self.set_tile("fan", f"{fan * 100 // 255} %" if fan >= 0 else "?", f"{fan} of 255" if fan >= 0 else "")
+        self.set_tile("fan", f"{fan * 100 // 255} %" if fan >= 0 else "?", f"{fan} of 255" if fan >= 0 else "",
+                      FAN)
         held = mode == "semi"
         self.set_tile("mode", "Fixed" if held else "Auto",
                       f"level {level}" + ((" (this panel)" if s.get("controller_pid") == self.pid else

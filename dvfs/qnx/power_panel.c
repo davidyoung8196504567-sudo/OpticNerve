@@ -484,15 +484,17 @@ static void draw(void)
 	}
 	snprintf(v, sizeof v, "%ld MHz", rate_hz / 1000000);
 	snprintf(sub, sizeof sub, "Measured %ld MHz", measured_hz / 1000000);
-	tile(0, rate_hz > 0 ? v : "-", sub, WHITE);
+	/* the clock, voltage, temperature and fan in their graph lines' colours; the temperature red from cap_on (the
+	 * manager's lower threshold), since amber is its colour below it */
+	tile(0, rate_hz > 0 ? v : "-", sub, BLUE);
 	snprintf(v, sizeof v, "%d.%03d V", volt_uv / 1000000, volt_uv / 1000 % 1000);
-	tile(1, v, "Read Only", WHITE);
+	tile(1, v, "Read Only", GREEN);
 	snprintf(v, sizeof v, "%d.%d %sC", temp_mc / 1000, temp_mc / 100 % 10, PF_DEG);
 	snprintf(sub, sizeof sub, "Levels Off At %d %sC", cap_off / 1000, PF_DEG);
-	tile(2, v, sub, temp_mc >= cap_off ? RED : temp_mc >= cap_on ? AMBER : WHITE);
+	tile(2, v, sub, temp_mc >= cap_on ? RED : AMBER);
 	snprintf(v, sizeof v, "%d%%", fan * 100 / 255);
 	snprintf(sub, sizeof sub, "%d Of 255", fan);
-	tile(3, fan >= 0 ? v : "-", fan >= 0 ? sub : "", WHITE);
+	tile(3, fan >= 0 ? v : "-", fan >= 0 ? sub : "", FANC);
 	snprintf(sub, sizeof sub, "Level %d%s", level, semi ? (controller_pid == getpid() ? " (This Panel)" : " (Other Client)") : "");
 	tile(4, semi ? "Fixed" : "Auto", sub, WHITE);
 	snprintf(v, sizeof v, "0x%x", throttled);
