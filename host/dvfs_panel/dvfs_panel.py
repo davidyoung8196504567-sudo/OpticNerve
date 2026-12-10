@@ -56,6 +56,11 @@ class SshBackend:
         if os.name == "nt":
             # Windows' own ssh: name the MAC we use with the target
             args += ["-m", "hmac-sha2-256-etm@openssh.com"]
+        if MAC:
+            # macOS resolves a .local name (the target's qnxpi.local, as an SSH alias) to an IPv6 address first, a
+            # global or a link-local one, so the title bar showed that instead of the IPv4 address the Pi's own panel
+            # shows (measured 2026-12-10): over IPv4, as the target is reached on the LAN
+            args += ["-4"]
         # the shell prints its pid and becomes dvfs_hold, so that pid is the one the manager reports as controller_pid
         # while this panel holds a level; SSH_CONNECTION's third field is the target's address, for the title bar
         args += [f"{user}@{host}", f"echo pid $$ $SSH_CONNECTION; exec {REMOTE}"]
