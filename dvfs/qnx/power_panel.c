@@ -281,7 +281,7 @@ static void press(const struct button *b)
 }
 
 /* The layout of the host's panel (host/dvfs_panel/dvfs_panel.py, David, 2026-12-10), at the screen's size: under the
- * title bar six tiles in two rows of three (the clock, voltage, temperature, fan, mode and throttle), a row of the
+ * title bar six tiles in two rows of three (the clock, mode, temperature, fan, voltage and throttle), a row of the
  * CPUs' loads, two minutes of clock and temperature, the levels as a row of buttons, and a line for messages. Flat
  * tiles and buttons in the host panel's colours. What does not change from sample to sample is on the layer. */
 #define MARGIN 40
@@ -291,7 +291,7 @@ static void press(const struct button *b)
 #define TILE_W ((W - 2 * MARGIN - 2 * GAP) / 3)
 static int tile_x(int i) { return MARGIN + (i % 3) * (TILE_W + GAP); }
 static int tile_y(int i) { return TILE_Y + (i / 3) * (TILE_H + GAP); }
-static const char *TILE_LABEL[6] = { "ARM CLOCK", "CORE VOLTAGE", "TEMPERATURE", "FAN", "MODE", "THROTTLE" };
+static const char *TILE_LABEL[6] = { "ARM CLOCK", "MODE", "TEMPERATURE", "FAN", "CORE VOLTAGE", "THROTTLE" };
 
 /* A tile: its name small above (on the layer), the value large and a line about it small below (every frame). */
 static void tile_card(int i)
@@ -488,7 +488,7 @@ static void draw(void)
 	 * manager's lower threshold), since amber is its colour below it */
 	tile(0, rate_hz > 0 ? v : "-", sub, BLUE);
 	snprintf(v, sizeof v, "%d.%03d V", volt_uv / 1000000, volt_uv / 1000 % 1000);
-	tile(1, v, "Read Only", GREEN);
+	tile(4, v, "Read Only", GREEN);
 	snprintf(v, sizeof v, "%d.%d %sC", temp_mc / 1000, temp_mc / 100 % 10, PF_DEG);
 	snprintf(sub, sizeof sub, "Levels Off At %d %sC", cap_off / 1000, PF_DEG);
 	tile(2, v, sub, temp_mc >= cap_on ? RED : AMBER);
@@ -496,7 +496,7 @@ static void draw(void)
 	snprintf(sub, sizeof sub, "%d Of 255", fan);
 	tile(3, fan >= 0 ? v : "-", fan >= 0 ? sub : "", FANC);
 	snprintf(sub, sizeof sub, "Level %d%s", level, semi ? (controller_pid == getpid() ? " (This Panel)" : " (Other Client)") : "");
-	tile(4, semi ? "Fixed" : "Auto", sub, WHITE);
+	tile(1, semi ? "Fixed" : "Auto", sub, WHITE);
 	snprintf(v, sizeof v, "0x%x", throttled);
 	snprintf(sub, sizeof sub, "Firmware %s", fw_state);
 	tile(5, throttled ? v : "OK", sub, throttled ? RED : GREEN);
