@@ -59,7 +59,8 @@ static long rate_hz, measured_hz;
 static int volt_uv, temp_mc, fan, ncpu, load[8], cap_off = 70000, cap_on = 65000;
 static unsigned throttled;
 static char lowest_only[96], fw_state[16], message[96];
-static int hist_mhz[HIST], hist_temp[HIST], nhist;
+enum { H_MHZ, H_TEMP, H_VOLT, H_FAN, NSERIES }; /* the graph's lines: MHz, m°C, mV, fan per cent; -1 unknown */
+static int hist[NSERIES][HIST], nhist;
 
 struct button {
 	int x, y, w, h, cmd; /* cmd: -1 Auto, else a level */
@@ -233,12 +234,14 @@ static int read_status(void)
 	if (nlevels != old_n || mhz[0] != old_mhz0)
 		layout_buttons();
 	if (nhist == HIST) {
-		memmove(hist_mhz, hist_mhz + 1, sizeof(int) * (HIST - 1));
-		memmove(hist_temp, hist_temp + 1, sizeof(int) * (HIST - 1));
+		for (int s = 0; s < NSERIES; s++)
+			memmove(hist[s], hist[s] + 1, sizeof(int) * (HIST - 1));
 		nhist--;
 	}
-	hist_mhz[nhist] = rate_hz >= 0 ? (int)(rate_hz / 1000000) : -1;
-	hist_temp[nhist++] = temp_mc;
+	hist[H_MHZ][nhist] = rate_hz >= 0 ? (int)(rate_hz / 1000000) : -1;
+	hist[H_TEMP][nhist] = temp_mc;
+	hist[H_VOLT][nhist] = volt_uv >= 0 ? volt_uv / 1000 : -1;
+	hist[H_FAN][nhist++] = fan >= 0 ? fan * 100 / 255 : -1;
 	return 0;
 }
 
@@ -354,8 +357,12 @@ static int map(int v, int lo, int hi, int top, int bottom)
 	return bottom - (v - lo) * (bottom - top) / (hi - lo);
 }
 
-/* Two minutes of the clock (blue, on the levels' scale) and the temperature (amber, 30 to 80 C), the newest sample
- * at the right: grid lines at the top, middle and bottom, the top and bottom ones labelled with both scales. */
+/* Two minutes of the clock (blue, on the levels' scale), the temperature (amber, 30 to 80 C), the core voltage
+ * (green, 0.70 to 1.00 V) and the fan (violet, 0 to 100 per cent), the newest sample at the right: grid lines at the
+ * top, middle and bottom, the top and bottom ones labelled with the four scales' ends. */
+#define FANC 0xb48cff
+static const char *SERIES_NAME[NSERIES] = { "Clock", "Temperature", "Voltage", "Fan" };
+static const unsigned SERIES_COL[NSERIES] = { BLUE, AMBER, GREEN, FANC };
 #define GRAPH_Y (CPU_Y + CPU_H + GAP)
 #define GRAPH_H (BTN_Y - GAP - GRAPH_Y)
 #define GPAD 48
@@ -366,38 +373,42 @@ static int map(int v, int lo, int hi, int top, int bottom)
 
 static void graph_card(void)
 {
-	char v[48];
+	char v[64];
 	int lo, hi;
 	clock_scale(&lo, &hi);
 	fill(MARGIN, GRAPH_Y, W - 2 * MARGIN, GRAPH_H, PANEL);
 	for (int k = 0; k < 3; k++)
 		fill(PLOT_X0, PLOT_Y0 + k * (PLOT_Y1 - PLOT_Y0) / 2, PLOT_X1 - PLOT_X0, 2, GRID);
-	snprintf(v, sizeof v, "%d MHz / 80 %sC", hi, PF_DEG);
+	snprintf(v, sizeof v, "%d MHz / 80 %sC / 1.00 V / 100%%", hi, PF_DEG);
 	text(PLOT_X0 + 6, PLOT_Y0 - 30, 3, v, DIM);
-	snprintf(v, sizeof v, "%d MHz / 30 %sC", lo, PF_DEG);
+	snprintf(v, sizeof v, "%d MHz / 30 %sC / 0.70 V / 0%%", lo, PF_DEG);
 	text(PLOT_X0 + 6, PLOT_Y1 - 30, 3, v, DIM);
-	text_r(PLOT_X1, GRAPH_Y + 14, 3, "Clock", BLUE);
-	text_r(PLOT_X1 - text_width(3, "Clock") - 20, GRAPH_Y + 14, 3, "Temperature", AMBER);
+	int x = PLOT_X1; /* the legend, right to left */
+	for (int s = NSERIES - 1; s >= 0; s--) {
+		text_r(x, GRAPH_Y + 14, 3, SERIES_NAME[s], SERIES_COL[s]);
+		x -= text_width(3, SERIES_NAME[s]) + 20;
+	}
 }
 
 static void graph(void)
 {
 	int lo, hi, w = PLOT_X1 - PLOT_X0;
 	clock_scale(&lo, &hi);
-	for (int s = 0; s < 2; s++) {
+	const int s_lo[NSERIES] = { lo, 30000, 700, 0 }, s_hi[NSERIES] = { hi, 80000, 1000, 100 };
+	for (int s = 0; s < NSERIES; s++) {
 		int prev = -1, prev_x = 0;
 		for (int i = 0; i < nhist; i++) {
-			int v = s ? hist_temp[i] : hist_mhz[i];
+			int v = hist[s][i];
 			if (v < 0) {
 				prev = -1;
 				continue;
 			}
 			int px = PLOT_X0 + (HIST - nhist + i) * w / (HIST - 1);
-			int py = s ? map(v, 30000, 80000, PLOT_Y0, PLOT_Y1) : map(v, lo, hi, PLOT_Y0, PLOT_Y1);
+			int py = map(v, s_lo[s], s_hi[s], PLOT_Y0, PLOT_Y1);
 			if (prev >= 0)
-				line_aa(prev_x, prev, px, py, 3, s ? AMBER : BLUE, 1);
+				line_aa(prev_x, prev, px, py, 3, SERIES_COL[s], 1);
 			else
-				disc(px, py, 2, s ? AMBER : BLUE, 1);
+				disc(px, py, 2, SERIES_COL[s], 1);
 			prev = py;
 			prev_x = px;
 		}

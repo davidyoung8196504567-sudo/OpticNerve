@@ -33,7 +33,9 @@ MAC = sys.platform == "darwin"
 
 BG, PANEL, FG, DIM, ACCENT, WARN, BAD, GOOD = (
     "#10141a", "#1b222c", "#e8edf3", "#8a96a6", "#3fa9f5", "#f5a623", "#e5484d", "#3ecf8e")
-TITLE, TITLE_EDGE, TITLE_FG = "#0a3d62", "#2a8ad6", "#7fe0a0"   # the title bar of the panels on the Pi
+FAN = "#b48cff"   # the fan's line on the graph
+SERIES_LEGEND = (("clock", ACCENT), ("temperature", WARN), ("voltage", GOOD), ("fan", FAN))
+TITLE, TITLE_EDGE, TITLE_FG ="#0a3d62", "#2a8ad6", "#7fe0a0"   # the title bar of the panels on the Pi
 
 
 def parse_ext(text):
@@ -199,7 +201,7 @@ class Worker(threading.Thread):
 class Panel:
     def __init__(self, root, worker, title):
         self.root, self.worker = root, worker
-        self.hist = []  # (mhz, temp_c)
+        self.hist = []  # (mhz, temp_c, volt_v, fan_pct)
         self.good_rate = {}  # key -> (the last value above 0, when it came)
         self.levels = []
         root.title(title)
@@ -355,7 +357,8 @@ class Panel:
             b.config(bg=ACCENT if on else PANEL, fg=BG if on else (DIM if off else FG))
 
         self.draw_loads([int(x) for x in s.get("load", "-1").split(",") if x.strip().lstrip("-").isdigit()])
-        self.hist.append((rate / 1e6 if rate >= 0 else None, temp / 1000 if temp >= 0 else None))
+        self.hist.append((rate / 1e6 if rate >= 0 else None, temp / 1000 if temp >= 0 else None,
+                          volt / 1e6 if volt >= 0 else None, fan * 100 / 255 if fan >= 0 else None))
         self.hist = self.hist[-HISTORY:]
         self.draw_graph()
 
@@ -383,11 +386,14 @@ class Panel:
         c.delete("all")
         w, h = max(c.winfo_width(), 200), max(c.winfo_height(), 100)
         pad = 24
-        for frac, label in ((0, "2400 MHz / 80 °C"), (0.5, ""), (1, "1500 MHz / 30 °C")):
+        for frac, label in ((0, "2400 MHz / 80 °C / 1.00 V / 100 %"), (0.5, ""), (1, "1500 MHz / 30 °C / 0.70 V / 0 %")):
             y = pad + (h - 2 * pad) * frac
             c.create_line(pad, y, w - pad, y, fill="#2a3340")
             if label:
                 c.create_text(pad + 4, y - 8, text=label, anchor="w", fill=DIM, font=self.small)
+        x = w - pad  # the legend, right to left
+        for name, col in reversed(SERIES_LEGEND):
+            x = c.bbox(c.create_text(x, 12, text=name, anchor="e", fill=col, font=self.small))[0] - 10
         n = len(self.hist)
         if n < 2:
             return
@@ -396,15 +402,14 @@ class Panel:
             x = pad + (w - 2 * pad) * (HISTORY - n + i) / (HISTORY - 1)
             return x, pad + (h - 2 * pad) * (1 - (min(max(v, lo), hi) - lo) / (hi - lo))
 
-        for idx, lo, hi, col in ((0, 1500, 2400, ACCENT), (1, 30, 80, WARN)):
+        # the clock, temperature, voltage and fan, each on its own scale (the labels give the ends)
+        for idx, lo, hi, col in ((0, 1500, 2400, ACCENT), (1, 30, 80, WARN), (2, 0.70, 1.00, GOOD), (3, 0, 100, FAN)):
             pts = []
             for i, sample in enumerate(self.hist):
                 if sample[idx] is not None:
                     pts.extend(xy(i, sample[idx], lo, hi))
             if len(pts) >= 4:
                 c.create_line(*pts, fill=col, width=2)
-        c.create_text(w - pad, 12, text="clock", anchor="e", fill=ACCENT, font=self.small)
-        c.create_text(w - pad - 50, 12, text="temperature", anchor="e", fill=WARN, font=self.small)
 
 
 def snapshot(root, path):
