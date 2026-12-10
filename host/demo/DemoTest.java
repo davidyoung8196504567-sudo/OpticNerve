@@ -196,6 +196,8 @@ public class DemoTest {
 
     // OCR of a region with OculiX. The panel's text is anti-aliased Roboto, which Tesseract reads as drawn (the typed
     // text keeps its case).
+    // The text line is read inside the field's 2-pixel border (400, 505, 1360, 80 since the 2026-12-08 panels):
+    // OCR over the border reads an empty field as "Pe".
     static String read(int x, int y, int w, int h) {
         Region r = s.newRegion(x, y, w, h);
         return r.text().replaceAll("\\s+", " ").trim();
@@ -503,9 +505,9 @@ public class DemoTest {
         settle();
         handType("hello pi 5");
         settle();
-        String typed = read(400, 505, 1360, 80);
+        String typed = read(404, 509, 1352, 72);
         for (long end = System.nanoTime() + 1_000_000_000L; !typed.equals("hello pi 5") && System.nanoTime() < end; )
-            typed = read(400, 505, 1360, 80); // up to 1 s, as for the count
+            typed = read(404, 509, 1352, 72); // up to 1 s, as for the count
         check("typed text appears on the panel", typed.equals("hello pi 5"), "OCR read \"" + typed + "\"");
         shot("typed");
 
@@ -521,7 +523,7 @@ public class DemoTest {
         settle();
         String c0 = countIs(0);
         String lampNow = lamp();
-        String left = read(400, 505, 1360, 80);
+        String left = read(404, 509, 1352, 72);
         check("the run leaves the panel as it started", c0 != null && lampNow.equals("GREEN") && left.isEmpty(),
             "count " + (c0 == null ? "not 0" : "0") + ", lamp " + lampNow + ", text \"" + left + "\"");
     }
