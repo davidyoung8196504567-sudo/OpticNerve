@@ -419,6 +419,20 @@ def test_requests_refused(dvfs):
     assert wait_for(lambda: ext(dvfs)["mode"] == "auto", 4)
 
 
+def test_serve_status_has_the_fan(dvfs):
+    """The host panels' channel (dvfs_hold -serve): status's fan line carries the fan's level that dvfs_hold reads
+    (the manager reports -1), as /dev/fan gives it, once its reader has read it (David, 2026-12-10)."""
+    rc, out = ssh(f"(sleep 2; echo status) | {dvfs}/dvfs_hold -serve; echo devfan $(cat /dev/fan 2>/dev/null || echo -1)")
+    assert rc == 0, out
+    lines = out.strip().splitlines()
+    fan = [l.split()[1] for l in lines if l.startswith("fan ")]
+    dev = int(lines[-1].split()[1])
+    assert len(fan) == 1 and "." in lines, out
+    if dev < 0:
+        pytest.skip("no fan driver on the target (/dev/fan)")
+    assert 0 <= int(fan[0]) <= 255 and abs(int(fan[0]) - dev) <= 64, out   # the fan may step between the two reads
+
+
 def test_quick_set_and_release(dvfs):
     """DM: one client asking for the lowest level, then the highest and the lowest at once (the last of them may be
     dropped by the 100 ms limit on client sets), about three times a second for about 9 s: the manager does not take

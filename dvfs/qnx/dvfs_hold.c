@@ -7,6 +7,10 @@
  *   dvfs_hold -serve        line commands on stdin, answers on stdout (the host panel's channel):
  *                             status | auto | level N | max | lowest | min N | unmin | mode N
  *                           status answers the /dev/dvfs_ext text and a line "."; the others "ok" or "err NAME".
+ *                           The manager does not read the fan (its /dev/fan has no time limit), so -serve does, in a
+ *                           thread of its own as the Pi's power panel does: status's "fan" line carries the fan's
+ *                           level (0 to 255) when it was read in the last 3 s, -1 otherwise (David, 2026-12-10: the
+ *                           fan on the host panels too).
  * Whatever it holds ends when it exits, since the manager ties a hold to the open file. */
 #include <devctl.h>
 #include <sys/types.h>
@@ -15,10 +19,12 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 static int send(int fd, int cmd, int reql)
@@ -38,6 +44,67 @@ static int print_file(const char *path, FILE *out)
         fwrite(b, 1, (size_t)n, out);
     close(fd);
     return 0;
+}
+
+/* The fan, for -serve: a thread reads /dev/fan once a second, so that a fan driver that stops answering stops only
+ * the fan's value (it goes to -1 after 3 s), not the status and the commands. */
+static pthread_mutex_t fan_lock = PTHREAD_MUTEX_INITIALIZER;
+static int fan_level = -1;
+static time_t fan_at; /* CLOCK_MONOTONIC seconds of the last read; 0 for none */
+
+static time_t now_s(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec;
+}
+
+static void *fan_reader(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        int f = -1, fd = open("/dev/fan", O_RDONLY | O_CLOEXEC);
+        if (fd >= 0) {
+            char b[16] = {0};
+            if (read(fd, b, sizeof b - 1) > 0)
+                f = atoi(b);
+            close(fd);
+        }
+        pthread_mutex_lock(&fan_lock);
+        fan_level = f;
+        fan_at = f >= 0 ? now_s() : 0;
+        pthread_mutex_unlock(&fan_lock);
+        sleep(1);
+    }
+    return NULL;
+}
+
+/* status: /dev/dvfs_ext with its "fan" line (the manager's -1) holding the fan read here, then "." */
+static void print_status(void)
+{
+    char b[4096];
+    ssize_t n = -1;
+    int fd = open("/dev/dvfs_ext", O_RDONLY);
+    if (fd >= 0) {
+        n = read(fd, b, sizeof b - 1);
+        close(fd);
+    }
+    pthread_mutex_lock(&fan_lock);
+    int f = fan_at && now_s() - fan_at <= 3 ? fan_level : -1;
+    pthread_mutex_unlock(&fan_lock);
+    if (n > 0) {
+        b[n] = 0;
+        for (char *line = b, *end; *line; line = end) {
+            end = strchr(line, '\n');
+            end = end ? end + 1 : line + strlen(line);
+            if (!strncmp(line, "fan ", 4))
+                printf("fan %d\n", f);
+            else
+                fwrite(line, 1, (size_t)(end - line), stdout);
+        }
+    }
+    printf(".\n");
+    fflush(stdout);
 }
 
 static void answer(int e)
@@ -115,12 +182,13 @@ int main(int argc, char **argv)
     }
     if (argc >= 2 && !strcmp(argv[1], "-serve")) {
         char line[128];
+        pthread_t ft;
+        if (pthread_create(&ft, NULL, fan_reader, NULL) == 0)
+            pthread_detach(ft);
         while (fgets(line, sizeof line, stdin)) {
             int n = 0;
             if (!strncmp(line, "status", 6)) {
-                print_file("/dev/dvfs_ext", stdout);
-                printf(".\n");
-                fflush(stdout);
+                print_status();
             } else if (!strncmp(line, "auto", 4)) {
                 answer(send(fd, DVFS_DEVCTL_SET_MODE, DVFS_MODE_AUTO));
             } else if (sscanf(line, "level %d", &n) == 1) {
