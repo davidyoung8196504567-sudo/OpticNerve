@@ -7,8 +7,9 @@
 
 It runs `dvfs_hold -serve` on the target over one SSH session and holds that session open. A level set from the
 panel is held by that session: closing the panel, or losing the connection, returns the manager to Auto.
-Needs Python 3.8+ with tkinter (Windows: in the python.org installer; Ubuntu: apt install python3-tk). The snapshot
-also needs Pillow.
+Needs Python 3.8+ with tkinter (Windows: in the python.org installer; Ubuntu: apt install python3-tk; macOS: the
+python.org installer, or Homebrew's python-tk). The snapshot also needs Pillow, and on macOS the terminal needs the
+Screen Recording permission for it. On macOS an SSH host alias works as --host (for example --host QnxPi5).
 """
 import argparse
 import os
@@ -22,6 +23,13 @@ import tkinter as tk
 
 REMOTE = "/data/opticnerve/dvfs/bin/dvfs_hold -serve"
 HISTORY = 120  # samples kept for the graph, one a second
+# Right after a command changes the level the manager's rate is unknown until its next sample reads it: rate_hz -1 for
+# up to a second, the other values still the last sample's (dvfs/qnx/dvfsmgr.c). Shown as it comes, the clock went to
+# "?" and the graph got a gap. The last rate reported stays instead, as in the More Power panel (David, 2026-12-08:
+# from the old value to the new one, no gap); a rate still unknown RATE_HOLD after the last one reported shows as
+# unknown. Two sample intervals and a half: one is the manager's own design, the second allows a late sample.
+RATE_HOLD = 2.5
+MAC = sys.platform == "darwin"
 
 BG, PANEL, FG, DIM, ACCENT, WARN, BAD, GOOD = (
     "#10141a", "#1b222c", "#e8edf3", "#8a96a6", "#3fa9f5", "#f5a623", "#e5484d", "#3ecf8e")
@@ -47,11 +55,15 @@ class SshBackend:
         if os.name == "nt":
             # Windows' own ssh: name the MAC we use with the target
             args += ["-m", "hmac-sha2-256-etm@openssh.com"]
-        args += [f"{user}@{host}", REMOTE]
+        # the shell prints its pid and becomes dvfs_hold, so that pid is the one the manager reports as controller_pid
+        # while this panel holds a level
+        args += [f"{user}@{host}", f"echo pid $$; exec {REMOTE}"]
         flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
         self.p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                   text=True, bufsize=1, creationflags=flags)
         self.name = f"{user}@{host}"
+        first = self._line()
+        self.pid = first[4:].strip() if first.startswith("pid ") else None
 
     def _line(self):
         line = self.p.stdout.readline()
@@ -92,6 +104,7 @@ class SimBackend:
         self.min = -1
         self.load = [5, 3, 2, 4]
         self.name = "simulated Pi 5"
+        self.pid = "1"
 
     def status(self):
         time.sleep(0.05)
@@ -159,6 +172,7 @@ class Worker(threading.Thread):
                     self.out.put(("conn", "connecting"))
                     backend = self.make_backend()
                     self.out.put(("conn", backend.name))
+                    self.out.put(("pid", backend.pid))
                 t0 = time.monotonic()
                 while not self.cmds.empty():
                     cmd = self.cmds.get_nowait()
@@ -179,13 +193,21 @@ class Panel:
     def __init__(self, root, worker, title):
         self.root, self.worker = root, worker
         self.hist = []  # (mhz, temp_c)
+        self.good_rate = {}  # key -> (the last value above 0, when it came)
         self.levels = []
         root.title(title)
         root.configure(bg=BG)
         root.minsize(760, 560)
-        self.big = ("Segoe UI", 26, "bold") if os.name == "nt" else ("DejaVu Sans", 24, "bold")
-        self.small = ("Segoe UI", 10) if os.name == "nt" else ("DejaVu Sans", 9)
-        self.mid = ("Segoe UI", 12, "bold") if os.name == "nt" else ("DejaVu Sans", 11, "bold")
+        self.pid = None  # the target's pid of this panel's dvfs_hold
+        if os.name == "nt":
+            face, sizes = "Segoe UI", (26, 10, 12)
+        elif MAC:  # Aqua Tk's points are smaller on screen than Windows' and Linux's
+            face, sizes = "Helvetica Neue", (30, 12, 14)
+        else:
+            face, sizes = "DejaVu Sans", (24, 9, 11)
+        self.big = (face, sizes[0], "bold")
+        self.small = (face, sizes[1])
+        self.mid = (face, sizes[2], "bold")
 
         head = tk.Frame(root, bg=BG)
         head.pack(fill="x", padx=16, pady=(14, 6))
@@ -227,9 +249,16 @@ class Panel:
         self.buttons = {}
         specs = [("auto", "Auto")] + [(f"level {i}", f"{m} MHz") for i, m in enumerate(levels)]
         for i, (cmd, text) in enumerate(specs):
-            b = tk.Button(self.btns, text=text, font=self.mid, relief="flat", bd=0, padx=10, pady=10,
-                          bg=PANEL, fg=FG, activebackground=ACCENT, activeforeground=BG,
-                          command=lambda c=cmd: self.send(c))
+            if MAC:
+                # Aqua draws tk.Button natively and ignores its colours, so the highlighted button would not show:
+                # a label that takes the click instead
+                b = tk.Label(self.btns, text=text, font=self.mid, padx=10, pady=10, bg=PANEL, fg=FG,
+                             cursor="pointinghand")
+                b.bind("<ButtonRelease-1>", lambda e, c=cmd: self.send(c))
+            else:
+                b = tk.Button(self.btns, text=text, font=self.mid, relief="flat", bd=0, padx=10, pady=10,
+                              bg=PANEL, fg=FG, activebackground=ACCENT, activeforeground=BG,
+                              command=lambda c=cmd: self.send(c))
             b.grid(row=0, column=i, sticky="ew", padx=4)
             self.btns.columnconfigure(i, weight=1)
             self.buttons[cmd] = b
@@ -244,6 +273,8 @@ class Panel:
                 item = self.worker.out.get_nowait()
                 if item[0] == "status":
                     self.show(item[1])
+                elif item[0] == "pid":
+                    self.pid = item[1]
                 elif item[0] == "conn":
                     self.conn.config(text=item[1], fg=DIM)
                 elif item[0] == "reply":
@@ -251,11 +282,26 @@ class Panel:
                     self.msg.config(text=f"{item[1]}: {item[2]}", fg=GOOD if ok else BAD)
                 elif item[0] == "error":
                     self.conn.config(text=f"not connected: {item[1]}", fg=BAD)
+                    self.good_rate = {}  # no manager: hold no rate over the gap
         except queue.Empty:
             pass
         self.root.after(100, self.poll)
 
+    def hold_rate(self, s, now):
+        """RATE_HOLD: a rate of -1 (unknown) shows the last one above 0 for up to RATE_HOLD seconds after it came."""
+        for k in ("rate_hz", "measured_hz"):
+            try:
+                v = int(s.get(k, ""), 0)
+            except ValueError:
+                v = -1
+            g = self.good_rate.get(k)
+            if v > 0:
+                self.good_rate[k] = (s[k], now)
+            elif s.get("mode") and g and now - g[1] <= RATE_HOLD:
+                s[k] = g[0]
+
     def show(self, s):
+        self.hold_rate(s, time.monotonic())
         self.status = s
         def num(k, d=-1):
             try:
@@ -280,7 +326,8 @@ class Panel:
         self.set_tile("fan", f"{fan * 100 // 255} %" if fan >= 0 else "?", f"{fan} of 255" if fan >= 0 else "")
         held = mode == "semi"
         self.set_tile("mode", "Fixed" if held else "Auto",
-                      f"level {level}" + (" (this panel)" if held and s.get("controller_pid") != "0" else ""))
+                      f"level {level}" + ((" (this panel)" if s.get("controller_pid") == self.pid else
+                                           " (other client)") if held else ""))
         thr = s.get("throttled", "?")
         self.set_tile("thr", "OK" if thr == "0x0" else thr, f"firmware {s.get('firmware', '?')}",
                       GOOD if thr == "0x0" else BAD)
@@ -348,6 +395,9 @@ class Panel:
 
 def snapshot(root, path):
     from PIL import ImageGrab  # only for --snapshot
+    root.attributes("-topmost", True)  # the grab is of the screen: nothing may cover the window
+    root.update()
+    time.sleep(0.3)
     root.update()
     x, y = root.winfo_rootx(), root.winfo_rooty()
     w, h = root.winfo_width(), root.winfo_height()
@@ -375,6 +425,13 @@ def main():
     worker = Worker(make)
     root = tk.Tk()
     Panel(root, worker, "Pi 5 Power Panel" + (" (simulated)" if a.sim else ""))
+    if MAC:
+        # Cmd-Q closes the window like its close button, so the finally below ends the SSH session (and the hold);
+        # and a window started from a terminal comes to the front
+        root.createcommand("tk::mac::Quit", root.destroy)
+        root.lift()
+        root.attributes("-topmost", True)
+        root.after(500, lambda: root.attributes("-topmost", False))
     worker.start()
     if a.snapshot:
         root.after(int(a.after * 1000), lambda: (snapshot(root, a.snapshot), root.destroy()))
