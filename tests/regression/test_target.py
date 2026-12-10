@@ -478,8 +478,8 @@ PANELS_WITHOUT_X = {   # demo_panel builds for aarch64le from before ON-AG-002 (
 
 @pytest.mark.watched
 def test_demo_panel_close_x(target):
-    """ON-AG-002: the X at the top right of the panel's title bar closes it, as in a windowed GUI. A press there turns
-    the box red; sliding off takes the red away and a release there leaves the panel open; a click closes it. Moves
+    """ON-AG-002: the X at the top right of the panel's title bar closes it, as in a windowed GUI. A press there lights
+    the red button; sliding off puts it out and a release there leaves the panel open; a click closes it. Moves
     and clicks the target's pointer."""
     panel = [SH, str(TOOLS / "demo_panel.sh")]
     if connected_clients():
@@ -489,7 +489,9 @@ def test_demo_panel_close_x(target):
         pytest.skip("a demo panel is running: someone may be using it")
     sys.path.insert(0, str(TOOLS))
     from hand import Hand
-    title, red, white = (0x62, 0x3d, 0x0a), (0x23, 0x11, 0xe8), (255, 255, 255)   # B, G, R as the client keeps them
+    white = (255, 255, 255)   # B, G, R as the client keeps them
+    # Since the 2026-12-08 panels (b79755b) the close button is a red rounded square that is always shown, lighter while
+    # pressed (top 0xff6b60 -> 0xff8a80): its pixel (w - 55, 35), above the X's strokes, is checked against itself
     rc, out = pi_ssh("(sha256sum demo_panel 2>/dev/null || openssl dgst -sha256 -r demo_panel) | cut -d' ' -f1")
     assert rc == 0, out
     if out.strip() in PANELS_WITHOUT_X:
@@ -509,7 +511,10 @@ def test_demo_panel_close_x(target):
 
         frame()
         bx, by = tool.w - 55, 55     # the middle of the X, where its two strokes cross
-        assert (tool.pixel(bx, by), tool.pixel(tool.w - 100, 10)) == (white, title),             f"no close X: {tool.pixel(bx, by)} at the X, {tool.pixel(tool.w - 100, 10)} in its box"
+        box = (tool.w - 55, 35)      # in the button, above the strokes
+        unlit = tool.pixel(*box)
+        assert tool.pixel(bx, by) == white and unlit[2] > 200 and unlit[1] < 130 and unlit[0] < 130,             f"no close X: {tool.pixel(bx, by)} at the X, {unlit} in its button"
+        lit = lambda px: px[1] >= unlit[1] + 15 and px[0] >= unlit[0] + 15   # lighter: more green and blue
         hand = Hand(tool.s.sendall, tool.w, tool.h, f"{target['host']}:{target['vnc_port']}")
 
         # 1. pressed: the box turns red; slid off: no longer red; released there: the panel stays
@@ -518,17 +523,17 @@ def test_demo_panel_close_x(target):
         hand._pointer(bx, by)
         time.sleep(0.5)
         frame()
-        assert tool.pixel(tool.w - 100, 10) == red, "pressed: the close box is not red"
+        assert lit(tool.pixel(*box)), f"pressed: the close button is not lighter ({tool.pixel(*box)}, {unlit} unpressed)"
         hand.move(tool.w - 400, 300)
         time.sleep(0.5)
         frame()
-        assert tool.pixel(tool.w - 100, 10) == title, "slid off with the button held: the close box is still red"
+        assert tool.pixel(*box) == unlit, "slid off with the button held: the close button is still lit"
         hand.buttons = 0
         hand._pointer(*hand.pos)
         time.sleep(1)
         assert running(), "a press on the X released outside it closed the panel"
         frame()
-        assert tool.pixel(tool.w - 100, 10) == title, "released outside: the close box is red"
+        assert tool.pixel(*box) == unlit, "released outside: the close button is lit"
 
         # 2. a click on the X: the panel closes
         hand.click(bx, by)
