@@ -550,7 +550,7 @@ def test_demo_panel_close_x(target):
 
 LAUNCH = "/data/opticnerve/bin/launch_panel"
 DVFS_SH = "/data/opticnerve/dvfs/bin/dvfsmgr.sh"
-SBPANEL = "/data/opticnerve/sbpanel/sbpanel.sh"   # the power panel tile's app since 2026-12-08
+SBPANEL = "/data/opticnerve/sbpanel/sbpanel.sh"   # the Power Panel 2 tile's app (parked 2026-12-09)
 MOREPOWER = "/data/opticnerve/morepower/morepower.sh"   # the More Power tile's app since 2026-12-08
 LAUNCH_TILES = ["Developer Desktop", "Terminal", "Readme", "Gears", "Maze",   # row 1, QNX Apps
                 "Demo Panel", "Demo Panel 2", "Power Panel", "Power Panel 2", "More Power"]  # row 2, OpticNerve Apps
@@ -806,7 +806,7 @@ def test_launch_panel(target, tmp_path):
     assert "procnto" in out, f"pidin did not list the target's processes: {out[-200:]}"
     if "power_panel" in out or "sbengine" in out:   # ours, or the sbpanel tile's engine
         pytest.skip("a power panel is already running on the target")
-    power_tile = "Power Panel 2" in launch_tiles_expected()
+    power_tile = "Power Panel" in launch_tiles_expected()
     lp15_out = power_tile and dvfs_boot_pending() or None   # why LP15 is left out
     if power_tile and not lp15_out:
         st = pi_ssh(f"rs sh {DVFS_SH} status; test -e /dev/dvfs_ext && echo dvfs_ext")[1].splitlines()
@@ -833,11 +833,11 @@ def test_launch_panel(target, tmp_path):
         return launch_panel_in_front(target)
 
     def power_panels():
-        """The effective uids of the power panels running (the tile's panel: its engine, sbengine), from
-        root's list of every process."""
+        """The effective uids of the power panels running (the tile's panel, dvfs/bin/power_panel), from root's list
+        of every process."""
         rc, out = pi_ssh("rs pidin -f anW")   # W: the effective uid, last on each line
         assert rc == 0 and "procnto" in out, f"pidin did not list the target's processes: {out[-200:]}"
-        return [l.split()[-1] for l in out.splitlines() if "sbengine" in l]
+        return [l.split()[-1] for l in out.splitlines() if "dvfs/bin/power_panel" in l]
 
     try:
         rc, out = run(panel + ["start"], timeout=60)
@@ -903,10 +903,10 @@ def test_launch_panel(target, tmp_path):
                     assert rc == 0 and "launcher panel started" in out, out
                     time.sleep(2)
 
-        # LP15 (the power panel tile): the tile starts the power panel (sbpanel.sh) as qnxuser, with the DVFS manager running
-        # (started here when it is not, and stopped again right after); the launcher lists it while it runs; its close
-        # X ends it and the launcher panel is in front again
-        if "Power Panel 2" in where and not lp15_out:
+        # LP15 (the power panel tile): the tile starts the power panel (dvfs/bin/power_panel, since the tiles parked on
+        # 2026-12-09) as qnxuser, with the DVFS manager running (started here when it is not, and stopped again right
+        # after); the launcher lists it while it runs; its close X ends it and the launcher panel is in front again
+        if "Power Panel" in where and not lp15_out:
             log = pi_ssh("rs cat /data/opticnerve/var/launch.log")[1].splitlines()
             icon = [l for l in log if l.startswith("image /data/opticnerve/share/power_panel_icon.png")]
             assert icon and "shown at" in icon[-1], f"the power panel's icon did not load: {icon[-1:]}"
@@ -919,35 +919,33 @@ def test_launch_panel(target, tmp_path):
                     if "already running" in out:
                         started_mgr = False
                     assert rc == 0 and "dvfsmgr.sh: started" in out, out
-                click(where["Power Panel 2"])
+                click(where["Power Panel"])
                 end = time.time() + 10
                 while not power_panels() and time.time() < end:
                     time.sleep(0.5)
                 assert power_panels() == [qnxuser], "the power panel did not start as qnxuser within 10 s"
                 time.sleep(2)
                 assert front_panel(target) == "power", "the power panel is not in front"
-                assert "started by it: Power Panel 2" in run(panel + ["status"])[1]
+                assert "started by it: Power Panel (group" in run(panel + ["status"])[1]
                 click((1920 - 55, 55))   # the power panel's X
                 end = time.time() + 10   # its end may wait on the manager
                 while power_panels() and time.time() < end:
                     time.sleep(0.5)
                 assert not power_panels(), "the power panel's close X did not end it within 10 s"
-                end = time.time() + 5   # then the script ends its bridge, and the bridge its dvfs_hold
-                while time.time() < end and any(n in pi_ssh("rs pidin -f aA")[1]
-                                                for n in ("sb_dvfs_bridge", "dvfs_hold -serve", SBPANEL)):
-                    time.sleep(0.5)
-                left = [l for l in pi_ssh("rs pidin -f aA")[1].splitlines()
-                        if any(n in l for n in ("sb_dvfs_bridge", "dvfs_hold -serve", SBPANEL))]
-                assert not left, f"the power panel left processes behind: {left}"
+                # the launcher's record of its end: status 0, the panel's own exit (a kill is -15); the panel's own
+                # output does not reach the launcher's log
+                ended = [l for l in pi_ssh("rs tail -20 /data/opticnerve/var/launch.log")[1].splitlines()
+                         if l.startswith("Power Panel: pid ") and " ended " in l]
+                assert ended and ended[-1].endswith("ended (status 0)"), f"the power panel did not exit by itself: {ended[-1:]}"
                 assert panel_in_front(), "the launcher panel is not in front after the power panel closed"
                 time.sleep(1)   # the panel looks at its apps every 0.5 s
-                assert "started by it: Power Panel 2" not in run(panel + ["status"])[1]
+                assert "started by it: Power Panel (group" not in run(panel + ["status"])[1]
                 time.sleep(3)   # past the panel's guard against a second start within 3 s
             finally:
                 if started_mgr:   # stopped here, so the clock is not left in Auto for the rest of the test
                     try:
-                        # the tile panel's group (sbengine, the bridge and its dvfs_hold), as qnxuser's
-                        rc, stop = pi_ssh(f"slay -f sbengine sb_dvfs_bridge power_panel >/dev/null 2>&1; "
+                        # the tile's panel, as qnxuser's, if its close X failed
+                        rc, stop = pi_ssh(f"slay -f power_panel >/dev/null 2>&1; "
                                           f"rs sh {DVFS_SH} stop", timeout=180)
                     except subprocess.TimeoutExpired:
                         rc, stop = None, "no answer within 180 s"
