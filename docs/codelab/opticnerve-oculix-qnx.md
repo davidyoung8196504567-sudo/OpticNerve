@@ -471,6 +471,8 @@ Two power panels show it: one on the Pi's screen, one on your laptop. Each can h
     ssh -t qnxuser@$ON_HOST sudo shutdown
     ```
 
+    `sudo` asks for qnxuser's password first; nothing happens until you type it. The Pi is back in about 20 seconds.
+
     The manager starts with the levels 2400, 2200, 2000, 1800 and 1500 MHz, about two minutes after the Pi boots, and on purpose. For its first 60 seconds the Pi's firmware runs its own boost from boot (`initial_turbo=60` in the image's boot configuration), and that ends early when something sets a clock rate. What a clock request does during that time hasn't been measured, so the start at boot waits 120 seconds, twice the firmware's 60, before the manager makes its first clock request. If you start it by hand with `dvfsmgr.sh start`, wait those two minutes after boot as well. The wait runs in the background, so the agent and the launcher start as quickly as before. Then check it:
 
     ```bash
