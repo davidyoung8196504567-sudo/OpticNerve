@@ -5,7 +5,7 @@ Sets the Raspberry Pi 5's ARM clock under QNX 8.0 among a table of levels, and s
 | Part | Where it runs | What it does |
 |---|---|---|
 | `dvfsmgr-rpi5` | the Pi (root) | Serves QNX's DVFS requests (`<hw/dvfs_api.h>`) on `/dev/dvfs` and a key-value status on `/dev/dvfs_ext`. Samples clock, measured clock, core voltage, temperature, throttle word and per-CPU load once a second; chooses a level; sets the clock through the firmware's mailbox tool (`/system/bin/vcmailbox`). |
-| `dvfsmgr.sh` | the Pi (root) | `start`, `stop`, `restore`, `status`. Its guardian sets 1500 MHz and reads it back after any end of the manager, and kills a manager whose heartbeat stops for over 25 s; `stop` kills a manager that does not end in 10 s. Nothing starts the manager again but `start`, which is refused while a manager, a guardian or a restore (`dvfsmgr-rpi5 -r`) runs. |
+| `dvfsmgr.sh` | the Pi (root) | `start`, `stop`, `restore`, `status`. Its guardian sets 1500 MHz and reads it back after any end of the manager, and kills a manager whose heartbeat stops for over 25 s; `stop` kills a manager that does not end in 10 s. A SIGTERM to the guardian, such as a shutdown's, ends the manager the same way, restores with at most three tries and ends the guardian, so that a reboot is not held up. Nothing starts the manager again but `start`, which is refused while a manager, a guardian or a restore (`dvfsmgr-rpi5 -r`) runs. |
 | `dvfs_hold` | the Pi | A client: `-read [ext]`, `-status`, `-level N`, `-min N`, and `-serve` (line commands for the host panel). |
 | `power_panel` | the Pi (Screen) | The power panel, full screen, for the monitor or a VNC viewer: clock (set and measured), core voltage, temperature, fan (read from `/dev/fan` by the panel itself), mode, throttle word, CPU load and a two-minute graph; a button for Auto and one for each level. A level set here is held by the panel and ends when it closes (the X in the title bar). |
 
@@ -42,7 +42,9 @@ Sets the Raspberry Pi 5's ARM clock under QNX 8.0 among a table of levels, and s
 - **Firmware calls** are `vcmailbox` processes, each recorded in `/dev/shmem/dvfsmgr-rpi5.calls` (root's, one line
   per slot, written whole in place by one write) before it is let run, so that a restore can end a call that an
   earlier manager left. A call that cannot be recorded is not run, except the 1500 MHz set and its reading.
-- **The guardian's restore** tries every 5 s, 120 times, then every 60 s until it is confirmed. Meanwhile `start`
+- **The guardian's restore** tries every 5 s, 120 times, then every 60 s until it is confirmed, unless the guardian
+  has had a SIGTERM: then it makes at most three more tries, 5 s apart, and the guardian ends (a shutdown sends SIGTERM to every
+  process, and a reboot sets the clock from the firmware's boot settings anyway). Meanwhile `start`
   and `restore` are refused, and `stop` gives up after 60 s. To end a restore that is never confirmed (a firmware
   refusing 1500 MHz, a call that does not end), kill the guardian with `kill -KILL`, its process ID being in
   `/dev/shmem/dvfsmgr-guard.pid`; `start`, `restore` and `stop` wait for or refuse a restore it left

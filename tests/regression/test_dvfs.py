@@ -370,6 +370,34 @@ def test_stop_by_term(dvfs):
         start_again(dvfs)
 
 
+def test_guardian_term(dvfs):
+    """DM: with 2400 MHz held, a SIGTERM to the guardian (as a shutdown sends one to every process) ends the manager
+    by its own SIGTERM (no KILL after 10 s), which sets 1500 MHz, restores once, and ends the guardian, so that no
+    restore keeps a reboot waiting (two soft reboots with the manager running hung the Pi, 2026-12-11). The manager
+    is then started again."""
+    mark = f"=== test_guardian_term {uuid.uuid4().hex[:8]}"
+    ssh(f"(nohup sh -c 'sleep 60 | {dvfs}/dvfs_hold -level 0' > /dev/null 2>&1 < /dev/null &) > /dev/null 2>&1 < /dev/null")
+    try:
+        assert wait_for(lambda: hz() == 2400000000, 5), "the level was not held before the SIGTERM"
+        mark_log(mark)
+        rc, out = ssh("rs kill -TERM $(rs cat /dev/shmem/dvfsmgr-guard.pid)")
+        assert rc == 0, out
+        def gone():
+            st = ssh(f"rs sh {dvfs}/dvfsmgr.sh status")[1]
+            return "dvfsmgr.sh: not running" in st and "guardian" not in st
+        assert wait_for(gone, 30), "the manager or its guardian still runs 30 s after the guardian's SIGTERM"
+        log = log_since(mark)
+        # the manager's own line and the guardian's first can come in either order; then the one restore
+        for line in ("=== SIGTERM to the guardian", "dvfsmgr: ended, rate 1500 MHz\n", "manager ended with 0",
+                     "restore confirmed 1500 MHz"):
+            assert line in log, f"no {line.strip()!r}: {log}"
+        assert log.count("restored 1500 MHz") == 1 and "killed it" not in log, log
+        assert firmware_hz() == 1500000000
+    finally:
+        ssh("slay -f dvfs_hold >/dev/null 2>&1")
+        start_again(dvfs)
+
+
 def test_status_texts_agree(dvfs):
     """DM01: /dev/dvfs, /dev/dvfs_ext and GETSTATUS give the same mode, level, rate and voltage."""
     rc, out = ssh(f"cd {dvfs} && ./dvfs_hold -read ext && echo === && ./dvfs_hold -read && echo === && "

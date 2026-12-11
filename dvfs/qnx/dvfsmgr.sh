@@ -7,14 +7,18 @@
 #   dvfsmgr.sh restore                   set the ARM clock to 1500 MHz through the firmware now (no manager running)
 #   dvfsmgr.sh status                    the processes, the heartbeat and /dev/dvfs_ext
 #
-# The guardian (this script's `guard`, at priority 65 FIFO, above the manager's 64, immune to hangup and SIGTERM)
-# starts the manager, watches it and restores after any end of it (a crash, a kill -9, the manager ending itself
-# because the firmware stopped answering). It also watches the manager's heartbeat (the sample number in $BEAT,
+# The guardian (this script's `guard`, at priority 65 FIFO, above the manager's 64, immune to hangup) starts the
+# manager, watches it and restores after any end of it (a crash, a kill -9, the manager ending itself because the
+# firmware stopped answering). A SIGTERM to the guardian (a shutdown's, which reaches every process; or one sent by
+# hand) ends the manager (SIGTERM, which sets 1500 MHz itself, then KILL after 10 s), restores with at most three
+# tries, and ends the guardian: once the system is going down it keeps no retries running that would hold the
+# shutdown up, and a reboot puts the clock back from the firmware's boot settings anyway. It also watches the manager's heartbeat (the sample number in $BEAT,
 # written at the end of each tick): unchanged for over 25 s (the slowest healthy gap between beats is about 23 s: 6 calls
 # of up to about 3.2 s, and one client request before the tick), the manager is killed and the restore runs at once,
 # without waiting for an end that a blocked manager may never reach. The restore is `dvfsmgr-rpi5 -r`: it ends the
 # firmware calls still recorded, sets 1500 MHz and reads it back twice, each call with a time limit. The guardian
-# tries every 5 s, 120 times, and after that every 60 s until the rate is confirmed (start and restore are refused
+# tries every 5 s, 120 times, and after that every 60 s until the rate is confirmed, or until a SIGTERM, after which
+# it makes at most three tries, 5 s apart (start and restore are refused
 # meanwhile; stop waits for it 60 s). Nothing starts the manager again: `start` does. Not covered: a stall of the storage this script,
 # the manager, vcmailbox and the log live on, which blocks the restore as well. Its liveness is `kill -0` on the
 # manager, its own child not yet waited for (so the process ID is not reused; it fails as soon as the child has ended,
@@ -28,6 +32,8 @@ LOG=/data/var/log/dvfsmgr.log
 MGR_PID=/dev/shmem/dvfsmgr-rpi5.pid
 GUARD_PID=/dev/shmem/dvfsmgr-guard.pid
 BEAT=/dev/shmem/dvfsmgr-rpi5.beat
+term=     # the guardian has had a SIGTERM
+guarding= # this shell is the guardian
 
 # pid_in FILE: the process ID in FILE, when root wrote it
 pid_in() { [ -f "$1" ] && [ -O "$1" ] && read -r p <"$1" && [ -n "$p" ] && echo "$p"; }
@@ -127,22 +133,36 @@ mgr_start() {
     (trap - TERM; exec "$D/dvfsmgr-rpi5" "$@") &
 }
 
+# nap SECS: sleep, cut short by a signal the shell traps (its wait returns at once; a plain sleep would run the trap
+# only after it)
+nap() {
+    sleep "$1" &
+    _n=$!
+    [ -z "$term" ] && wait $_n 2>/dev/null || kill $_n 2>/dev/null
+}
+
 # restore TRIES [-f|-] [on]: up to TRIES tries 5 s apart; with "on" (the guardian's only), then each 60 s until one is
-# confirmed; -f after the guardian has killed a manager that may not have gone yet
+# confirmed; -f after the guardian has killed a manager that may not have gone yet. Once the guardian has had a
+# SIGTERM ($term), at most three more tries, 5 s apart. The guardian's tries ignore SIGTERM (as all of the guardian
+# did before 2026-12-11), so that a try is not cut off in a firmware call (each has a time limit).
 restore() {
     i=0
+    t=0
     f=
     [ "$2" = -f ] && f=-f
     while :; do
-        if on -p 65f "$D/dvfsmgr-rpi5" -r $f >>$LOG 2>&1; then
+        if ( [ -n "$guarding" ] && trap '' TERM; exec on -p 65f "$D/dvfsmgr-rpi5" -r $f) >>$LOG 2>&1; then
             echo "dvfsmgr.sh: restored 1500 MHz $(date -u)" >>$LOG
             return 0
         fi
         i=$((i + 1))
-        if [ $i -lt "$1" ]; then
-            sleep 5
+        [ -n "$term" ] && t=$((t + 1))
+        if [ $t -ge 3 ]; then
+            break
+        elif [ -n "$term" ] || [ $i -lt "$1" ]; then
+            nap 5
         elif [ "$3" = on ]; then
-            sleep 60
+            nap 60
         else
             break
         fi
@@ -165,7 +185,9 @@ start)
 guard)
     # no shift here: ksh's shift at the top level rewrites the process's own arguments, which is_guard reads
     # ("dvfsmgr.sh guard" read "dvfsmgr.sh dvfsmgr.sh", measured 2026-12-07); a function's shift does not
-    trap '' HUP TERM # neither the end of the starting session nor a stray TERM ends the guardian (and its restore)
+    trap '' HUP # the end of the starting session does not end the guardian (and its restore)
+    guarding=1
+    trap 'term=1' TERM # a shutdown's: end the manager, a bounded restore, and end (the header)
     # one guardian: a second start at the same time finds the file taken and starts nothing
     if ! put $$ $GUARD_PID || [ "$(pid_in $GUARD_PID)" != $$ ]; then
         echo "=== another guardian runs; not starting $(date -u)"
@@ -193,8 +215,9 @@ guard)
     passes=0
     prev=$SECONDS
     hung=
-    while kill -0 $mgr 2>/dev/null; do
-        sleep 2
+    while [ -z "$term" ] && kill -0 $mgr 2>/dev/null; do
+        nap 2
+        [ -n "$term" ] && break
         now=$SECONDS
         d=$((now - prev))
         prev=$now
@@ -217,13 +240,29 @@ guard)
             break
         fi
     done
+    if [ -n "$term" ] && kill -0 $mgr 2>/dev/null; then
+        kill -TERM $mgr # first, as above; it sets 1500 MHz itself on the way out
+        echo "=== SIGTERM $(date -u): ending the manager"
+        i=0
+        while kill -0 $mgr 2>/dev/null && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
+        if kill -0 $mgr 2>/dev/null; then
+            kill -KILL $mgr
+            hung=term
+            killed=$SECONDS
+        fi
+    fi
+    [ -n "$term" ] && echo "=== SIGTERM to the guardian $(date -u): at most three restore tries, then it ends"
     if [ -z "$hung" ]; then
         wait $mgr
         echo "=== manager ended with $? $(date -u); restoring 1500 MHz"
         restore 120 - on
     else
         restore 120 -f on
-        echo "=== manager silent for over 25 s (sample ${b:-none}) at $(($(date +%s) - (SECONDS - killed))), $(date -u); killed it then"
+        if [ "$hung" = term ]; then
+            echo "=== manager still running 10 s after SIGTERM; killed it then, $(date -u)"
+        else
+            echo "=== manager silent for over 25 s (sample ${b:-none}) at $(($(date +%s) - (SECONDS - killed))), $(date -u); killed it then"
+        fi
         kill -0 $mgr 2>/dev/null && echo "=== manager $mgr did not end after KILL: /dev/dvfs stays and its clients wait"
     fi
     # the record of the manager stays while it is there, so that running() never looks at a /dev/dvfs it may block
