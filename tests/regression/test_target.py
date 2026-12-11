@@ -911,14 +911,30 @@ def test_launch_panel(target, tmp_path):
             icon = [l for l in log if l.startswith("image /data/opticnerve/share/power_panel_icon.png")]
             assert icon and "shown at" in icon[-1], f"the power panel's icon did not load: {icon[-1:]}"
             started_mgr = False
+
+            def mgr_lines():
+                return [l for l in pi_ssh("rs tail -40 /data/opticnerve/var/launch.log")[1].splitlines()
+                        if l.startswith("power panels: ") or l == "Power Panel: no DVFS manager running: ignored"]
             try:
                 if not mgr_up:
+                    # LP15 (greyed out, David 2026-12-11): with no manager the tile is greyed out and a click on it
+                    # starts nothing; the launcher says so in its log
+                    assert mgr_lines()[-1:] == ["power panels: no DVFS manager running"], mgr_lines()
+                    click(where["Power Panel"])
+                    time.sleep(3)
+                    assert not power_panels(), "a click on the greyed-out power panel tile started a panel"
+                    assert mgr_lines()[-1:] == ["Power Panel: no DVFS manager running: ignored"], mgr_lines()
                     # counted as ours before the start: its guardian may bring the manager up after start gave up
                     started_mgr = True
                     rc, out = pi_ssh(f"rs sh {DVFS_SH} start")
                     if "already running" in out:
                         started_mgr = False
                     assert rc == 0 and "dvfsmgr.sh: started" in out, out
+                # the tile usable within a few seconds of the manager's first samples (the launcher looks every 0.5 s)
+                end = time.time() + 10
+                while mgr_lines()[-1:] != ["power panels: the DVFS manager runs"] and time.time() < end:
+                    time.sleep(0.5)
+                assert mgr_lines()[-1:] == ["power panels: the DVFS manager runs"], mgr_lines()
                 click(where["Power Panel"])
                 end = time.time() + 10
                 while not power_panels() and time.time() < end:

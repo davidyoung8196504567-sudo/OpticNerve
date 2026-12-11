@@ -21,7 +21,9 @@
  * Power Panel 2 (the panel at /data/opticnerve/sbpanel/sbpanel.sh, root's, which starts its engine and its bridge to
  * the DVFS manager) and More Power (the made-over power panel at /data/opticnerve/morepower/morepower.sh, root's,
  * started the same way; its icon, a car in the same blue, is installed beside the others); the power panels need the
- * DVFS manager, dvfsmgr-rpi5, installed, and running to show it. The
+ * DVFS manager, dvfsmgr-rpi5, installed, and running to show it: their tiles are shown when it is installed, and
+ * greyed out, their clicks ignored, while it does not run ("Initializing" on the icon while its boot start is
+ * pending, "Manager Off" otherwise; David, 2026-12-11; poll_dvfs). The
  * OpticNerve mark (the logo's eye and circuit traces, agent/demo/opticnerve_mark.png cut from
  * docs/brand/opticnerve-logo-transparent.png, installed with the panel in /data/opticnerve/share/) is the demo panels'
  * icon and stands at the left of the title bar; the power panels' icon is agent/demo/power_panel_icon.png (a bolt in
@@ -45,6 +47,7 @@
 #define _QNX_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdint.h>
@@ -88,6 +91,7 @@ struct tile {
 	uint8_t *px;                  /* the icon, B, G, R, A, iw x ih, or NULL */
 	int iw, ih;
 	int running;                  /* groups of its apps that still run */
+	int dvfs;                     /* a power panel: usable only while the DVFS manager runs */
 	double started;
 	int x, y;                     /* on the screen */
 };
@@ -338,6 +342,7 @@ static void read_conf(int extra)
 		snprintf(t.exec, sizeof(t.exec), "%s", EXTRA[i].exec);
 		snprintf(t.icon, sizeof(t.icon), "%s", EXTRA[i].icon);
 		t.row = EXTRA[i].row;
+		t.dvfs = EXTRA[i].program3 != NULL; /* program3 is the manager */
 		t.order = 1000;
 		add_tile(&t);
 	}
@@ -426,6 +431,7 @@ static void load_icons(void)
 /* ---- drawing ---- */
 
 static int lit = -1;          /* the tile (or -2 the close box) pressed and under the pointer */
+static int dvfs_off = -1;     /* the power panels' tiles: 0 usable, 1 the manager's boot start pending, 2 no manager */
 
 /* Lines of tiles, a new one for each row and after PER_LINE tiles (fewer on a narrow display), each centred, under
  * its row's header; a tile that would not fit above the key boxes is not shown (y -1). */
@@ -649,6 +655,13 @@ static void draw(void)
 			int w = text_width(2, "Running") + 24;
 			rrect(t->x + 12, t->y + 12, w, 26, 13, 0x2a9d8f, 0x2a9d8f, 0.3f);
 			text(t->x + 24, t->y + 18, 2, "Running", 0x5ee6c8);
+		} else if (t->dvfs && dvfs_off) { /* greyed out: the card's icon and name under the background, and why, on
+						   * the icon (David, 2026-12-11) */
+			rrect(t->x, t->y, TILE_W, TILE_H, CARD_R, 0x1c2430, 0x1c2430, 0.65f);
+			const char *why = dvfs_off == 1 ? "Initializing" : "Manager Off";
+			int w = text_width(3, why) + 32, cy = t->y + 20 + ICON / 2;
+			rrect(t->x + (TILE_W - w) / 2, cy - 22, w, 44, 22, 0x1c2430, 0x1c2430, 0.85f);
+			text(t->x + (TILE_W - w) / 2 + 16, cy - 10, 3, why, dvfs_off == 1 ? 0xf5a623 : 0xc9d1dc);
 		}
 	}
 }
@@ -790,6 +803,48 @@ static int poll_apps(void)
 	return changed;
 }
 
+/* The DVFS manager, for the power panels' tiles: usable while its heartbeat (the sample number it writes to
+ * /dev/shmem/dvfsmgr-rpi5.beat at the end of each sample, root's) has moved in the last 30 s (its slowest healthy gap
+ * is about 23 s, dvfs/README.md); a hung manager greys them out too. Read from /dev/shmem, which procnto serves, so
+ * that a manager that does not answer cannot block the panel (/dev/dvfs could). Until a move is seen, after the
+ * panel's start, the manager counts as not running. 1 if dvfs_off changed. */
+static int poll_dvfs(void)
+{
+	static char last[32];
+	static double moved = -1;
+	char b[32] = "";
+	struct stat st;
+	int fd = open("/dev/shmem/dvfsmgr-rpi5.beat", O_RDONLY | O_CLOEXEC);
+	if (fd >= 0) {
+		ssize_t n = fstat(fd, &st) == 0 && st.st_uid == 0 ? read(fd, b, sizeof(b) - 1) : -1;
+		b[n > 0 ? n : 0] = 0;
+		close(fd);
+	}
+	double t = now_s();
+	if (b[0] && strcmp(b, last) != 0) {
+		if (last[0])
+			moved = t;
+		snprintf(last, sizeof(last), "%s", b);
+	}
+	int off = 0;
+	if (!b[0] || moved < 0 || t - moved > 30) {
+		char f[16] = "";
+		fd = open("/dev/shmem/opticnerve-dvfs-boot", O_RDONLY | O_CLOEXEC);
+		if (fd >= 0) {
+			ssize_t n = read(fd, f, sizeof(f) - 1);
+			f[n > 0 ? n : 0] = 0;
+			close(fd);
+		}
+		off = strncmp(f, "pending", 7) == 0 ? 1 : 2;
+	}
+	if (off == dvfs_off)
+		return 0;
+	dvfs_off = off;
+	printf("power panels: %s\n", off == 0 ? "the DVFS manager runs" : off == 1 ? "the DVFS manager is starting" :
+	       "no DVFS manager running");
+	return 1;
+}
+
 /* ---- main ---- */
 
 int main(int argc, char **argv)
@@ -873,6 +928,7 @@ int main(int argc, char **argv)
 	screen_event_t ev;
 	screen_create_event(&ev);
 	write_state();
+	poll_dvfs();
 	printf("%d tiles; panel up\n", ntiles);
 
 	int pressed = -1, last_buttons = 0, need_up = 0, changed = 1, closed = 0;
@@ -890,7 +946,7 @@ int main(int argc, char **argv)
 			need_up = 1; /* the panel may be in front again, maybe with a button held: wait for it to come up */
 			pressed = lit = -1;
 		}
-		if (poll_vnc())
+		if (poll_vnc() | poll_dvfs())
 			changed = 1;
 		if (screen_get_event(ctx, ev, 500000000) != 0) { /* wakes every 0.5 s to look at the apps */
 			if (errno == EINTR)
@@ -916,7 +972,9 @@ int main(int argc, char **argv)
 			if (tiles[i].y >= 0 && p[0] >= tiles[i].x && p[0] < tiles[i].x + TILE_W && p[1] >= tiles[i].y &&
 			    p[1] < tiles[i].y + TILE_H)
 				under = i;
-		if (down && !was_down && !need_up && pressed == -1 && under != -1) {
+		if (down && !was_down && under >= 0 && tiles[under].dvfs && dvfs_off) {
+			printf("%s: no DVFS manager running: ignored\n", tiles[under].name); /* greyed out: no press either */
+		} else if (down && !was_down && !need_up && pressed == -1 && under != -1) {
 			pressed = under; /* only a press that starts on it */
 			lit = under;
 			changed = 1;
@@ -931,6 +989,8 @@ int main(int argc, char **argv)
 				if (pressed == -2) {
 					printf("closed from the panel\n");
 					closed = 1;
+				} else if (tiles[pressed].dvfs && dvfs_off) { /* greyed out while it was held */
+					printf("%s: no DVFS manager running: ignored\n", tiles[pressed].name);
 				} else if (now_s() - tiles[pressed].started < GUARD) {
 					printf("%s: a click within %.0f s of its start: ignored\n", tiles[pressed].name, GUARD);
 				} else {

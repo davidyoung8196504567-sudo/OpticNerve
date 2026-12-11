@@ -479,7 +479,7 @@ Two power panels show it: one on the Pi's screen, one on your laptop. Each can h
 
     You should see `dvfsmgr.sh: running`, `mode auto`, the clock in `rate_hz` and the temperature in `temp_mc` (thousandths of a degree).
 
-4. Open the Pi's power panel: click the **Power Panel** tile on the OpticNerve launcher, from the Pi's mouse or a VNC viewer. It shows the clock, the mode, the throttle state, the temperature, the core voltage and the fan, a bar per CPU and a two-minute graph. Click a level to hold it, and **Auto** to give the choice back to the manager. Closing the panel with the **X** at its top right also ends its hold.
+4. Open the Pi's power panel: click the **Power Panel** tile on the OpticNerve launcher, from the Pi's mouse or a VNC viewer. Until the manager is running, the tile is greyed out and does nothing: it says **Initializing** for the first two minutes after boot, and **Manager Off** whenever the manager isn't running. It shows the clock, the mode, the throttle state, the temperature, the core voltage and the fan, a bar per CPU and a two-minute graph. Click a level to hold it, and **Auto** to give the choice back to the manager. Closing the panel with the **X** at its top right also ends its hold.
 
 5. Open the power panel on your laptop. It needs Python with tkinter (in the python.org installer on Windows and macOS; `sudo apt install python3-tk` on Ubuntu) and an SSH key the Pi accepts, because it keeps one SSH session open to the Pi. If you don't have a key yet:
 
