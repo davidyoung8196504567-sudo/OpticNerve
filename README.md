@@ -15,6 +15,11 @@
 
 *An early demo; a better one is on the way.*
 
+**Step by step:** the codelab [Test a QNX 8.0 Screen from Your Laptop with OpticNerve and
+OculiX](docs/codelab/opticnerve-oculix-qnx.md) takes you from a fresh Raspberry Pi 5 to your first OculiX test, and
+optionally to the Pi 5 running at up to 2400 MHz with our DVFS manager. This copy is the master: the one offered to
+QNX's codelab site is kept the same (`host/tools/codelab_sync.py`).
+
 ## The problem
 
 The HMI on a car dashboard, an infusion pump or a factory panel is tested by hand far more often than it should be.

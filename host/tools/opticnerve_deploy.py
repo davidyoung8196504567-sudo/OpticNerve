@@ -25,9 +25,22 @@
                                                               own mouse while a viewer that gets the arrow is connected
     python host/tools/opticnerve_deploy.py stop               stop the agent (opticnerve stop, as root)
     python host/tools/opticnerve_deploy.py undo               stop the agent, boot off, and delete /data/opticnerve/
-                                                              (but its dvfs/: the DVFS manager, installed on its own)
+                                                              (but its dvfs/: the DVFS manager, see dvfs undo)
+    python host/tools/opticnerve_deploy.py dvfs install [FOLDER]
+                                                              copy the Pi 5 DVFS manager to /data/opticnerve/dvfs/bin/:
+                                                              dvfsmgr-rpi5, dvfs_hold, power_panel and dvfs_core_test
+                                                              from FOLDER (default dvfs/build/aarch64le), and
+                                                              dvfs/qnx/dvfsmgr.sh; starts nothing. While the manager
+                                                              runs, refused when dvfsmgr-rpi5 or dvfsmgr.sh would change
+                                                              (stop it first); the panels and dvfs_hold may change
+    python host/tools/opticnerve_deploy.py dvfs               print the DVFS manager's status (dvfsmgr.sh status)
+    python host/tools/opticnerve_deploy.py dvfs undo          stop the manager (the clock back to 1500 MHz), end the
+                                                              power panels, delete /data/opticnerve/dvfs/ and its logs;
+                                                              refused while boot.sh starts it (boot on without -dvfs)
+                                                              or this boot's start is pending; deletes nothing when the
+                                                              stop fails or a manager still serves /dev/dvfs
 
-BINARY defaults to agent/build/aarch64le/opticnerve. Everything on the target lives in one folder,
+BINARY defaults to agent/build/aarch64le/opticnerve (make in agent/); the DVFS manager's FOLDER is make's in dvfs/. Everything on the target lives in one folder,
 /data/opticnerve/ (bin/, etc/, var/, share/); nothing else on the target is changed (with `boot on`: two lines in
 the image's post_startup.sh, and its backup; with -dvfs, at boot, a flag in /dev/shmem and the DVFS manager's log
 lines; with -sd8, dvfs/sd8 until the next boot, and dvfs/sd8-stop while SD8 ends), and `vncserv` is not touched.
@@ -56,9 +69,9 @@ USER = os.environ["ON_LOGIN_USER"]
 STAGE = f"/data/home/{USER}/.opticnerve-stage"   # not /tmp: the image tidies /tmp
 
 
-def remote(script, check=True):
+def remote(script, check=True, timeout=120):
     """Runs a script on the target through pi_ssh.sh; `rs CMD` runs CMD as root. Returns its output."""
-    r = subprocess.run(["bash", str(TOOLS / "pi_ssh.sh"), script], capture_output=True, text=True, timeout=120)
+    r = subprocess.run(["bash", str(TOOLS / "pi_ssh.sh"), script], capture_output=True, text=True, timeout=timeout)
     out = (r.stdout + r.stderr).strip()
     if check and r.returncode:
         sys.exit(f"target step failed (exit {r.returncode}):\n{out}")
@@ -421,9 +434,124 @@ def undo():
           "stopped: dvfsmgr.sh stop); vncserv line above should show the image's own vncserv, unchanged")
 
 
+DVFS_FILES = ("dvfsmgr-rpi5", "dvfs_hold", "power_panel", "dvfs_core_test")   # built by make in dvfs/
+
+
+def dvfs_missing(folder):
+    """The DVFS manager's files not built in folder; checked before anything reaches the target."""
+    return [n for n in DVFS_FILES if not (Path(folder) / n).is_file()]
+
+
+def remote_sha256(paths):
+    """The SHA-256 of each file on the target, by its path ('' where it could not be read)."""
+    out = remote(" ; ".join(f"sha256sum {f} 2>/dev/null || openssl dgst -sha256 -r {f}" for f in paths), check=False)
+    got = {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and re.fullmatch(r"[0-9a-f]{64}", parts[0]):
+            got[parts[-1].lstrip("*")] = parts[0]
+    return {f: got.get(f, "") for f in paths}
+
+
+def dvfs_install(folder):
+    """The DVFS manager's files into DVFS/bin, each as root, 755, copied in as .new and renamed (a running panel or
+    manager goes on with the file it started with), as docs/CONFIG_MANAGEMENT.md records."""
+    folder = Path(folder)
+    missing = dvfs_missing(folder)
+    if missing:
+        sys.exit(f"not built: {', '.join(missing)} in {folder}: build them with make in dvfs/ (the SDP's "
+                 "environment set)")
+    files = [folder / n for n in DVFS_FILES] + [ROOT / "dvfs" / "qnx" / "dvfsmgr.sh"]
+    if b"\r" in files[-1].read_bytes():
+        sys.exit(f"{files[-1]} has CR line ends, which the target's sh does not take: check it out again with LF "
+                 "(.gitattributes keeps *.sh LF)")
+    if remote("test -e /dev/dvfs_ext && echo up", check=False).strip() == "up":
+        # the guardian's restore runs dvfsmgr-rpi5 -r by its path, and stop is the script: both act on the running
+        # manager's records, so neither changes under a manager that runs (panels and dvfs_hold may)
+        have = remote_sha256([f"{DVFS}/bin/{n}" for n in ("dvfsmgr-rpi5", "dvfsmgr.sh")])
+        changed = [f.name for f in files if f.name in ("dvfsmgr-rpi5", "dvfsmgr.sh")
+                   and have[f"{DVFS}/bin/{f.name}"] != sha256(f)]
+        if changed:
+            sys.exit(f"the manager runs and {', '.join(changed)} would change: stop it first "
+                     f"(sudo sh {DVFS}/bin/dvfsmgr.sh stop on the target), install, then start it again")
+    remote(f"mkdir -p {STAGE} && chmod 700 {STAGE}")
+    for f in files:
+        copy(f, f"{STAGE}/{f.name}")
+    put = "\n".join(f"""        rs cp {STAGE}/{f.name} {DVFS}/bin/{f.name}.new
+        rs chown root:root {DVFS}/bin/{f.name}.new
+        rs chmod 755 {DVFS}/bin/{f.name}.new
+        rs mv -f {DVFS}/bin/{f.name}.new {DVFS}/bin/{f.name}""" for f in files)
+    remote(f"""
+        set -e
+        rs mkdir -p {DVFS}/bin
+        rs chown root:root {DVFS} {DVFS}/bin
+        rs chmod 755 {DVFS} {DVFS}/bin
+{put}
+        rm -rf {STAGE}
+    """)
+    got = remote_sha256([f"{DVFS}/bin/{f.name}" for f in files])
+    for f in files:
+        want, have = sha256(f), got[f"{DVFS}/bin/{f.name}"]
+        if have != want:
+            sys.exit(f"installed {f.name} differs: want {want}, target has {have!r}")
+        print(f"installed {DVFS}/bin/{f.name} (root, 755), SHA-256 {want}")
+    if remote("test -e /dev/dvfs_ext && echo up", check=False).strip() == "up":
+        print("the manager runs (its own files unchanged); a panel that is open goes on with the program it started "
+              "with until it is opened again")
+    # /dev/dvfs is the mbox group's (as the firmware's mailbox is); read from /etc/group: id over SSH may not list it
+    mbox = remote("grep '^mbox:' /etc/group", check=False).strip()
+    if USER not in mbox.rsplit(":", 1)[-1].split(","):
+        print(f"note: {USER} is not in the mbox group ({mbox or 'no mbox group'}): its power panel shows the "
+              "manager's values but cannot set a level")
+    print(f"start it: sudo sh {DVFS}/bin/dvfsmgr.sh start on the target, or at every boot: boot on -dvfs (with "
+          "serve's options); the launcher panel shows its Power Panel tile from its next start")
+    print("undo: python host/tools/opticnerve_deploy.py dvfs undo")
+
+
+def dvfs_undo():
+    """Stops the manager (dvfsmgr.sh stop puts the clock back to 1500 MHz), ends the power panels and the host
+    panels' dvfs_hold -serve, and deletes DVFS and the manager's logs. Refused while boot.sh starts the manager or
+    this boot's start is pending; nothing is deleted unless the stop succeeded and no manager serves /dev/dvfs, so
+    the guardian and the files that put the clock back are never taken away while they may still be needed."""
+    if remote(f"rs grep -c 'dvfsmgr.sh start' {BOOT} 2>/dev/null", check=False).strip() not in ("", "0"):
+        sys.exit(f"{BOOT} starts the DVFS manager at boot: take that out first with boot on (serve's options) "
+                 "without -dvfs, or boot off")
+    if remote(f"cat {DVFS_BOOT} 2>/dev/null", check=False).strip() == "pending":
+        sys.exit("this boot's start of the DVFS manager is still pending (about 2 minutes after boot): try again "
+                 "once it is done")
+    # stop's worst case is about 2.5 minutes (its TERM wait, the guardian's 60 s, a restore's 60 s): 300 s
+    out = remote(f"""
+        if [ -x {DVFS}/bin/dvfsmgr.sh ]; then
+            rs sh {DVFS}/bin/dvfsmgr.sh stop || {{ echo 'dvfsmgr.sh stop failed: nothing deleted'; exit 1; }}
+        elif [ -e /dev/dvfs ]; then
+            echo 'no dvfsmgr.sh, but a manager serves /dev/dvfs: nothing deleted'; exit 1
+        fi
+        if [ -e /dev/dvfs ] || [ -e /dev/dvfs_ext ]; then echo 'a manager still serves /dev/dvfs: nothing deleted'; exit 1; fi
+        rs slay -f power_panel 2>/dev/null
+        rs slay -f dvfs_hold 2>/dev/null
+        rs rm -rf {DVFS} {DVFS_LOG} {SD8_LOG}
+        rs rmdir {DEST} 2>/dev/null   # the agent's undo leaves it when dvfs/ was all that kept it
+        if [ -e {DVFS} ]; then echo '{DVFS} is still there'; exit 1; fi
+        echo '{DVFS} gone'
+    """, check=False, timeout=300)
+    print(out)
+    if not out.endswith(f"{DVFS} gone"):
+        sys.exit("dvfs undo did not finish: see above")
+    print(f"removed {DVFS}, {DVFS_LOG} and {SD8_LOG}; the launcher panel leaves out its Power Panel tile from its "
+          "next start")
+
+
 def main():
-    if len(sys.argv) < 2 or sys.argv[1] not in ("install", "start", "boot", "status", "pointer", "mouse", "stop", "undo"):
+    if len(sys.argv) < 2 or sys.argv[1] not in ("install", "start", "boot", "status", "pointer", "mouse", "stop", "undo",
+                                                "dvfs"):
         sys.exit(__doc__)
+    if sys.argv[1] == "dvfs" and not (len(sys.argv) == 2 or sys.argv[2:] == ["undo"] or
+                                      (sys.argv[2] == "install" and len(sys.argv) <= 4)):
+        sys.exit(__doc__)
+    dvfs_folder = Path(sys.argv[3] if len(sys.argv) > 3 else ROOT / "dvfs" / "build" / "aarch64le")
+    if sys.argv[1:3] == ["dvfs", "install"] and dvfs_missing(dvfs_folder):   # before the password: no target needed
+        sys.exit(f"not built: {', '.join(dvfs_missing(dvfs_folder))} in {dvfs_folder}: build them with make in dvfs/ "
+                 "(the SDP's environment set)")
     if not os.environ.get("ON_LOGIN_PASSWORD"):
         sys.exit("set ON_LOGIN_PASSWORD")
     cmd = sys.argv[1]
@@ -435,6 +563,14 @@ def main():
         boot(sys.argv[2:])
     elif cmd in ("pointer", "mouse"):
         switch(cmd, sys.argv[2:])
+    elif cmd == "dvfs":
+        if sys.argv[2:3] == ["install"]:
+            dvfs_install(dvfs_folder)
+        elif sys.argv[2:3] == ["undo"]:
+            dvfs_undo()
+        else:
+            print(remote(f"if [ -x {DVFS}/bin/dvfsmgr.sh ]; then rs sh {DVFS}/bin/dvfsmgr.sh status; "
+                         "else echo 'the DVFS manager is not installed'; fi", check=False))
     else:
         {"status": status, "stop": stop, "undo": undo}[cmd]()
 

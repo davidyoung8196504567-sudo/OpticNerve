@@ -64,6 +64,21 @@ cd dvfs && make                      # with the SDP's environment set; output in
 make host-test                       # the policy tests with a host C compiler
 ```
 
+Install them on the Pi from the build host (`ON_LOGIN_PASSWORD` and the target's address as for the agent's
+`opticnerve_deploy.py install`):
+
+```sh
+python host/tools/opticnerve_deploy.py dvfs install   # the five files to /data/opticnerve/dvfs/bin/, root, 755
+python host/tools/opticnerve_deploy.py dvfs           # the manager's status
+python host/tools/opticnerve_deploy.py dvfs undo      # stop it (back to 1500 MHz), remove the files and its log
+```
+
+`dvfs install` copies each file in as `.new` and renames it, so an open panel goes on with the program it started
+with; it prints each file's SHA-256 for the record. It starts nothing, and while the manager runs it refuses to change
+`dvfsmgr-rpi5` or `dvfsmgr.sh` (the guardian's restore and `stop` use them): stop the manager first. `boot on -dvfs`
+starts the manager at every boot (see the agent's `boot on`). `dvfs undo` is refused while boot.sh does, and deletes
+nothing unless the manager's stop succeeded.
+
 On the Pi, with the files in `/data/opticnerve/dvfs/bin/`:
 
 ```sh

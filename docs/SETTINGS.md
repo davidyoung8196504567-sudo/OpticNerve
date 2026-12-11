@@ -42,6 +42,7 @@ the settings: `python host/tools/vnc_snapshot.py - - frame.png`. That keeps the 
 | `ON_OBS_PASSWORD` | Its password | read from OBS's own settings |
 | `ON_JAVA`, `ON_OCULIX_JAR` | The PoC tester's JDK 17 `java` and OculiX IDE jar | `~/opticnerve-work/jdk/jdk17/bin/java`, `~/qtb1/oculixide-5.0.0-complete-lux.jar` |
 | `ON_TESTS`, `ON_LOGS` | The PoC tester's test folder and log folder | `~/ide-tests`, `~/ide-session` |
+| `ON_CODELAB_DIR` | A clone of the fork of qnx/codelabs, branch `opticnerve-oculix-qnx`: where `host/tools/codelab_sync.py` copies the codelab (`docs/codelab/`), and `tests/regression/test_codelab.py` checks the copy | `~/src/codelabs` |
 | `ON_AGENT_BUILD` | A folder of prebuilt aarch64le binaries (`opticnerve`, `demo_panel`, `core_test`), for a tester without the QNX SDP (macOS); only builds recorded in `tests/regression/golden/agent_build.json` are installed or used | none: `agent/build/aarch64le` |
 
 `ON_SSH_HOST` follows `ON_HOST` unless it is set itself, so leave it out of the settings file unless SSH really goes
@@ -59,7 +60,7 @@ that the script reads with no parameter of its own.
 | Script | Parameter | Setting it maps to | Default |
 |---|---|---|---|
 | `host/tools/pi_ssh.sh 'COMMANDS'` | (none) | `ON_SSH_HOST`, `ON_SSH_PORT`, `ON_LOGIN_USER`, `ON_LOGIN_PASSWORD` | see above |
-| `host/tools/opticnerve_deploy.py install\|start\|boot\|status\|pointer\|mouse\|stop\|undo` | (none) | `ON_SSH_HOST`, `ON_SSH_PORT`, `ON_LOGIN_USER`, `ON_LOGIN_PASSWORD`; `ON_VNC_PASSWORD` for `install`; `ON_AGENT_POINTER` and `ON_AGENT_MOUSE` for `start` and `boot on` | see above |
+| `host/tools/opticnerve_deploy.py install\|start\|boot\|status\|pointer\|mouse\|stop\|undo\|dvfs` | (none) | `ON_SSH_HOST`, `ON_SSH_PORT`, `ON_LOGIN_USER`, `ON_LOGIN_PASSWORD`; `ON_VNC_PASSWORD` for `install`; `ON_AGENT_POINTER` and `ON_AGENT_MOUSE` for `start` and `boot on` | see above |
 | `host/tools/demo_panel.sh start\|stop\|status` | (none) | as `pi_ssh.sh` | see above |
 | `host/tools/vnc_snapshot.py HOST PASSWORD OUT.png` | `HOST[:PORT]` or `-` | `-`: `ON_HOST`, `ON_VNC_PORT` | port 5900 when `HOST` has none |
 | | `PASSWORD` or `-` | `-`: `ON_VNC_PASSWORD` | |

@@ -76,6 +76,65 @@ def test_deploy_sd8_needs_dvfs(safe_target):
     assert rc != 0 and "-sd8 needs -dvfs" in out, out
 
 
+def test_deploy_dvfs_usage(safe_target):
+    rc, out = py(TOOLS / "opticnerve_deploy.py", env=safe_target)
+    assert "dvfs install [FOLDER]" in out and "dvfs undo" in out, out
+    for args in (["remove"], ["undo", "--help"], ["undo", "x"], ["install", "a", "b"]):   # nothing runs on extra words
+        rc, out = py(TOOLS / "opticnerve_deploy.py", "dvfs", *args, env=dict(safe_target, ON_LOGIN_PASSWORD="unused"))
+        assert rc != 0 and "dvfs install [FOLDER]" in out, (args, out)
+
+
+def test_deploy_dvfs_install_needs_a_build(safe_target, tmp_path):
+    """dvfs install refuses a folder without make's files in dvfs/, before it needs the password or the target."""
+    (tmp_path / "dvfsmgr-rpi5").write_bytes(b"x")
+    rc, out = py(TOOLS / "opticnerve_deploy.py", "dvfs", "install", tmp_path, env=safe_target)
+    assert rc != 0 and "not built: dvfs_hold, power_panel, dvfs_core_test" in out and "make in dvfs/" in out, out
+
+
+UNDO_SCRIPT = """import sys, json; sys.path.insert(0, {tools!r}); import opticnerve_deploy as d
+t = {t!r}
+d.DEST, d.DVFS, d.DVFS_LOG, d.SD8_LOG = t + "/on", t + "/on/dvfs", t + "/dvfsmgr.log", t + "/sd8.log"
+seen = []
+def remote(script, check=True, timeout=120):
+    seen.append(script)
+    return "" if len(seen) < 3 else open(t + "/out").read().strip()
+d.remote = remote
+try:
+    d.dvfs_undo()
+except SystemExit as e:
+    print("exit:", e)
+open(t + "/undo.sh", "w", newline="\\n").write(seen[2])
+"""
+
+
+@pytest.mark.parametrize("stop_works", [False, True])
+def test_deploy_dvfs_undo_deletes_nothing_when_the_stop_fails(stop_works, need_sh, safe_target, tmp_path):
+    """dvfs undo's script on the target, run by the host's sh with a stand-in rs: when dvfsmgr.sh stop fails (a
+    guardian still restoring, the rate not confirmed at 1500 MHz) nothing is deleted, so the guardian and the files
+    that put the clock back stay; when it works, the folder and both logs go."""
+    t = tmp_path.as_posix()
+    (tmp_path / "on/dvfs/bin").mkdir(parents=True)
+    (tmp_path / "on/dvfs/bin/dvfsmgr.sh").write_text("#!/bin/sh\n", newline="\n")
+    os.chmod(tmp_path / "on/dvfs/bin/dvfsmgr.sh", 0o755)
+    for log in ("dvfsmgr.log", "sd8.log"):
+        (tmp_path / log).write_text("x")
+    (tmp_path / "out").write_text("")
+    rc, out = py("-c", UNDO_SCRIPT.format(tools=str(TOOLS), t=t), env=safe_target)
+    assert rc == 0, out
+    # rs: the stop exits as the case says, slay does nothing, the rest runs (rm, rmdir) on the test's folder
+    rs = (f'rs() {{ case "$*" in *dvfsmgr.sh\\ stop) {"true" if stop_works else "false"} ;; slay*) true ;; '
+          '*) "$@" ;; esac; }\n')
+    (tmp_path / "run.sh").write_text(rs + (tmp_path / "undo.sh").read_text(), newline="\n")
+    rc, out = run([need_sh, str(tmp_path / "run.sh")])
+    if stop_works:
+        assert rc == 0 and out.strip().endswith(f"{t}/on/dvfs gone"), out
+        assert not (tmp_path / "on").exists() and not (tmp_path / "dvfsmgr.log").exists()
+        assert not (tmp_path / "sd8.log").exists()
+    else:
+        assert rc != 0 and "dvfsmgr.sh stop failed: nothing deleted" in out, out
+        assert (tmp_path / "on/dvfs/bin/dvfsmgr.sh").exists() and (tmp_path / "dvfsmgr.log").exists()
+
+
 def test_deploy_dvfs_block_parses(need_sh, safe_target, tmp_path):
     """boot.sh's start of the DVFS manager (boot on -dvfs) parses; test_start_at_boot_hook checks the Pi's boot.sh
     against it."""
