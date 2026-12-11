@@ -429,7 +429,9 @@ To try it yourself, follow QNX's codelab on your Pi. It opens the Developer Desk
 ## Going further: let the Pi 5 run at up to 2400 MHz
 Duration: 8:00
 
-The quick-start image runs the Pi 5's Arm cores at 1500 MHz. The OpticNerve repository has a small DVFS manager for the Pi 5, `dvfsmgr-rpi5`. It serves QNX's DVFS interface (`<hw/dvfs_api.h>`) on `/dev/dvfs`, and sets the clock among a table of levels, 1500 to 2400 MHz, through the firmware's mailbox tool.
+The quick-start image runs the Pi 5's Arm cores at 1500 MHz, and has no DVFS manager to change that. So we wrote one: `dvfsmgr-rpi5`, in the OpticNerve repository. It serves QNX's DVFS interface (`<hw/dvfs_api.h>`) on `/dev/dvfs`, and sets the clock among a table of levels, 1500 to 2400 MHz, through the firmware's mailbox tool.
+
+A program that sets the clock and the core voltage of a board has to be safe first, so it was designed before any code was written, and reviewed at every stage by agents on other machines of our fleet. Between 30 November and 7 December 2026 that came to 43 review rounds: the design, then the manager and its guardian, the power panel's launcher tile, the start at boot, and a fix to the start at boot. Each round's findings were fixed and the fixes reviewed again, until a round found nothing more to fix. The manager's tests on the Pi (`tests/regression/test_dvfs.py`) stop it, kill it, freeze it and swamp the CPUs at high priority, all on purpose, and check that the clock comes back to 1500 MHz each time.
 
 - **Auto**, the default: when the busiest CPU is above 80 % the clock goes to the highest level, and after 2 seconds below 30 % it steps down one level.
 - **A temperature cap:** every level above 1500 MHz is off from 70 °C, and on again below 65 °C.
@@ -469,7 +471,7 @@ Two power panels show it: one on the Pi's screen, one on your laptop. Each can h
     ssh -t qnxuser@$ON_HOST sudo shutdown
     ```
 
-    The manager starts about two minutes after the agent, with the levels 2400, 2200, 2000, 1800 and 1500 MHz. Then check it:
+    The manager starts with the levels 2400, 2200, 2000, 1800 and 1500 MHz, about two minutes after the Pi boots, and on purpose. For its first 60 seconds the Pi's firmware runs its own boost from boot (`initial_turbo=60` in the image's boot configuration), and that ends early when something sets a clock rate. What a clock request does during that time hasn't been measured, so the start at boot waits 120 seconds, twice the firmware's 60, before the manager makes its first clock request. If you start it by hand with `dvfsmgr.sh start`, wait those two minutes after boot as well. The wait runs in the background, so the agent and the launcher start as quickly as before. Then check it:
 
     ```bash
     python host/tools/opticnerve_deploy.py dvfs
