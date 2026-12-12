@@ -6,9 +6,9 @@ fingerprint = fa1c61c9ac9ad6aa7a6c30eb8ad09a7d65f06b127a1d1eb26a5423e8a4fb1bfa
 case_collisions = 0
 
 [linux]
-packages = 238
-files = 21884
-bytes = 8472059018
-fingerprint = 961bd0be1e2f5d9225a0ea5ae81eacb058862e1fa3e454907d29a4a29e99d8a5
+packages = 233
+files = 21852
+bytes = 8453721095
+fingerprint = f5e11f79d959457ec95333102850ade761bdbc9ff274f9c9611b2220d04ae53d
 case_collisions = 0
 

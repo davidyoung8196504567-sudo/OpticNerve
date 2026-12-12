@@ -77,7 +77,7 @@ what it cannot learn from pixels alone.
 
 | For | What | Used and tested here |
 |---|---|---|
-| Building | QNX SDP 8.0.5 from the QNX Software Center (the free QNX Everywhere licence), with `qcc`; the exact package list is `sdp/packages.lock` | Windows 11 (baseline SDP-BL-007) and Ubuntu 24.04 (SDP-BL-009): the same sources give byte-identical binaries on both |
+| Building | QNX SDP 8.0.5 from the QNX Software Center (the free QNX Everywhere licence), with `qcc`; the exact package list is `sdp/packages.lock` | Windows 11 (baseline SDP-BL-007) and Ubuntu 24.04 (SDP-BL-010): the same sources give byte-identical binaries on both |
 | The target | Raspberry Pi 5 with the QNX 8.0 quick-start image (package `quickstart.rpi5` 0.5.0.00050, image 20260902), on the network, with its `qnxuser` login | Pi 5, image as shipped |
 | Or a QEMU target | The QNX 8.0 QEMU quick-start image (package `quickstart.qemu` 0.5.0.00050) on an Ubuntu 24.04 host with QEMU; see [QEMU bring-up](docs/QEMU_BRINGUP.md) | QEMU 8.2.2 on Ubuntu 24.04, emulated CPU |
 | Host tools | Python 3 with `cryptography` and `Pillow`; `ssh`, `scp` and `bash` | Python 3.14 on Windows (Git Bash) |

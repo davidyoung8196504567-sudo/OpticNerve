@@ -5,6 +5,9 @@
     python sdp/check_sdp.py [SDP_DIR] --record   rewrite the baseline files from SDP_DIR
 
 SDP_DIR defaults to $QNX_SDP_DIR, then ~/qnx805.
+--baseline NAME (default $QNX_SDP_BASELINE, then 8.0.5) selects the QNX release to
+check against: 8.0.5 is pinned by the files in this folder, any other release by
+the same files in the subfolder of that name. --record creates the subfolder.
 
 The check works independently of the QNX Software Center. It reads the package
 descriptors that QNX ships inside the SDP (.packages/metadata/<id>/<version>/
@@ -13,12 +16,14 @@ and compares them with the files on disk and with packages.lock. The Software
 Center's own package list is compared too, when it is found.
 Nothing is installed, updated or deleted.
 """
-import argparse, base64, configparser, hashlib, json, os, platform, subprocess, sys, tempfile
+import argparse, base64, configparser, hashlib, json, os, platform, re, subprocess, sys, tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-LOCK = HERE / "packages.lock"
-BASELINE = HERE / "BASELINE.txt"
+DEFAULT_BASELINE = "8.0.5"
+# Windows host tools that the Software Center may install on a Linux host. Nothing there uses them, so they are
+# checked for damage but are not part of the Linux baseline. The Windows baseline still lists its Linux tools.
+IGNORED = {"linux": "com.qnx.qnx800.host.win."}
 HELLO = '#include <stdio.h>\nint main(void){ printf("hello from QNX\\n"); return 0; }\n'
 TARGETS = {"gcc_ntoaarch64le": 0xB7, "gcc_ntox86_64": 0x3E}  # qcc variant -> ELF e_machine
 
@@ -26,6 +31,11 @@ TARGETS = {"gcc_ntoaarch64le": 0xB7, "gcc_ntox86_64": 0x3E}  # qcc variant -> EL
 def host_os():
     # The baseline records two build hosts: Windows and Linux.
     return {"Windows": "win32", "Linux": "linux"}.get(platform.system(), platform.system())
+
+
+def ignored(pid):
+    prefix = IGNORED.get(host_os())
+    return prefix is not None and pid.startswith(prefix)
 
 
 def digest(path, algo):
@@ -75,7 +85,7 @@ def qsc_export(sdp):
 def check_files(sdp, packages):
     """Compare every file listed by every package with the disk. Returns (stats, problems, fingerprint)."""
     case_blind = (sdp.parent / sdp.name.swapcase()).exists()
-    listed, owners, links, conflicts = {}, {}, {}, []
+    listed, owners, links, conflicts, pinned = {}, {}, {}, [], {}
     for (pid, ver), desc in packages.items():
         for a in json.loads(desc.read_text(encoding="utf-8", errors="replace"))["assets"]:
             # Two packages that ship one path with different contents: the disk can only hold one of them.
@@ -83,6 +93,8 @@ def check_files(sdp, packages):
                 conflicts.append(f"conflict  {a['name']}  ({owners[a['name']]} and {pid} ship different contents)")
             listed[a["name"]] = (int(a["size"]), a["digestSHA512"])
             owners[a["name"]] = pid
+            if not ignored(pid):
+                pinned[a["name"]] = listed[a["name"]]
             if "linkto" in a:
                 links[a["name"]] = a["linkto"]
     folded = {}
@@ -121,7 +133,7 @@ def check_files(sdp, packages):
     for name in sorted(on_disk - unlisted):
         if (name.lower() if case_blind else name) not in known and not name.endswith(".pyc"):
             problems.append(f"extra     {name}")
-    fp = hashlib.sha256("".join(f"{n} {s} {d}\n" for n, (s, d) in sorted(listed.items())).encode()).hexdigest()
+    fp = hashlib.sha256("".join(f"{n} {s} {d}\n" for n, (s, d) in sorted(pinned.items())).encode()).hexdigest()
     return {"files": len(listed), "bytes": nbytes, "case_collisions": collisions}, problems, fp
 
 
@@ -145,21 +157,21 @@ def check_toolchain(sdp):
     return problems
 
 
-def read_lock():
+def read_lock(folder):
     """{(id, version): (descriptor sha256, set of build hosts it is recorded for)}"""
     lock = {}
-    if LOCK.is_file():
-        for line in LOCK.read_text().splitlines():
+    if (folder / "packages.lock").is_file():
+        for line in (folder / "packages.lock").read_text().splitlines():
             if line.strip() and not line.startswith("#"):
                 pid, ver, sha, hosts = line.split()
                 lock[(pid, ver)] = (sha, set(hosts.split(",")))
     return lock
 
 
-def read_baseline():
+def read_baseline(folder):
     """BASELINE.txt: one [host] section per recorded build host."""
     base = configparser.ConfigParser()
-    base.read(BASELINE)
+    base.read(folder / "BASELINE.txt")
     return base
 
 
@@ -167,12 +179,19 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("sdp", nargs="?", default=os.environ.get("QNX_SDP_DIR", str(Path.home() / "qnx805")))
     ap.add_argument("--record", action="store_true", help="rewrite the baseline files from this installation")
+    ap.add_argument("--baseline", default=os.environ.get("QNX_SDP_BASELINE") or DEFAULT_BASELINE,
+                    help="QNX release to check against (default: $QNX_SDP_BASELINE, then 8.0.5)")
     args = ap.parse_args()
+    if not re.fullmatch(r"\d+(\.\d+)+", args.baseline):
+        sys.exit(f"not a release number: {args.baseline!r} (expected one like {DEFAULT_BASELINE})")
+    folder = HERE if args.baseline == DEFAULT_BASELINE else HERE / args.baseline
+    if not args.record and not (folder / "packages.lock").is_file():
+        sys.exit(f"no baseline {args.baseline} has been recorded in {folder}")
     sdp = Path(args.sdp).resolve()
     packages = read_packages(sdp)
     if not packages:
         sys.exit(f"no package metadata under {sdp}")
-    print(f"SDP: {sdp}  ({len(packages)} packages, host {host_os()})")
+    print(f"SDP: {sdp}  ({len(packages)} packages, host {host_os()}, baseline {args.baseline})")
     shas = {k: digest(d, "sha256").hexdigest() for k, d in packages.items()}
     qsc, raw = qsc_export(sdp)
     failures = []
@@ -192,6 +211,12 @@ def main():
           f"{stats['case_collisions']} case collisions; fingerprint {fingerprint[:16]}")
     failures += problems
 
+    skipped = sorted(k for k in packages if ignored(k[0]))
+    if skipped:
+        print(f"   not part of the {host_os()} baseline, ignored below: " + ", ".join(k[0].rsplit(".", 1)[1] for k in skipped)
+              + " (Windows host tools)")
+        packages = {k: d for k, d in packages.items() if not ignored(k[0])}
+
     print("3. Toolchain: qcc builds hello.c for aarch64le and x86_64 ...", flush=True)
     tc = check_toolchain(sdp)
     print("   ok" if not tc else "   FAILED")
@@ -204,7 +229,7 @@ def main():
             sys.exit(1)
         # Replace this host's entries; keep what other hosts recorded.
         here, lock = host_os(), {}
-        for k, (sha, hosts) in read_lock().items():
+        for k, (sha, hosts) in read_lock(folder).items():
             if hosts - {here}:
                 lock[k] = (sha, hosts - {here})
         clash = [k for k in packages if k in lock and lock[k][0] != shas[k]]
@@ -217,23 +242,24 @@ def main():
         lines = ["# QNX SDP package baseline. Written by check_sdp.py --record; do not edit by hand.",
                  "# <package id> <version> <sha256 of its AssetDescriptor.json> <build hosts it is installed on>"]
         lines += [f"{pid} {ver} {sha} {','.join(sorted(hosts))}" for (pid, ver), (sha, hosts) in sorted(lock.items())]
-        LOCK.write_text("\n".join(lines) + "\n", newline="\n")
-        patchset = HERE / f"qsc-patchset-{here}.txt"
+        folder.mkdir(exist_ok=True)
+        (folder / "packages.lock").write_text("\n".join(lines) + "\n", newline="\n")
+        patchset = folder / f"qsc-patchset-{here}.txt"
         if raw:
             patchset.write_text(raw, newline="\n")
-        base = read_baseline()
+        base = read_baseline(folder)
         base[here] = {"packages": str(len(packages)), "files": str(stats["files"]), "bytes": str(stats["bytes"]),
                       "fingerprint": fingerprint, "case_collisions": str(stats["case_collisions"])}
-        with open(BASELINE, "w", newline="\n") as f:
+        with open(folder / "BASELINE.txt", "w", newline="\n") as f:
             base.write(f)
-        print(f"\nRecorded {len(packages)} packages for host {here} to {LOCK.name}, {patchset.name}, {BASELINE.name}. "
+        print(f"\nRecorded {len(packages)} packages for host {here} in {folder}. "
               "Review with git diff.")
         return
 
     print("4. Package set vs packages.lock ...", flush=True)
-    lock = read_lock()
+    lock = read_lock(folder)
     here = host_os()
-    base = read_baseline()
+    base = read_baseline(folder)
     drift = []
     for k in sorted(set(lock) | set(packages)):
         name = f"{k[0]} {k[1]}"
