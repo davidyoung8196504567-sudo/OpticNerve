@@ -16,10 +16,13 @@ FAN=/dev/shmem/fan
 if [ -e /dev/fan ]; then
     ls -l /dev/fan 2>/dev/null | grep -q -e "-> *$FAN" || { echo "fakefan.sh: /dev/fan is there and not ours: not on a target with a fan"; exit 1; }
 fi
+PID=/dev/shmem/fakefan.pid   # one copy only: the first to end would remove the link and files under the other
+if [ -f $PID ] && kill -0 "$(cat $PID)" 2>/dev/null; then echo "fakefan.sh: already running (pid $(cat $PID))"; exit 1; fi
+echo $$ > $PID
 f=64 t=45000
-echo $f > $FAN
-[ -e /dev/fan ] || ln -sP $FAN /dev/fan || { echo "fakefan.sh: could not link /dev/fan"; exit 1; }
-trap 'rm -f /dev/fan $FAN "$D/temp" "$D/temp.new"; exit 0' TERM INT HUP
+printf '%3d\n' $f 1<> $FAN   # always 4 bytes, not truncated first: a reader never finds it empty
+[ -e /dev/fan ] || ln -sP $FAN /dev/fan || { echo "fakefan.sh: could not link /dev/fan"; rm -f $PID; exit 1; }
+trap 'rm -f /dev/fan $FAN "$D/temp" "$D/temp.new" $PID; exit 0' TERM INT HUP
 step() {   # step VALUE TARGET MAX: VALUE moved towards TARGET by at most MAX
     if [ $1 -lt $2 ]; then n=$(($1 + $3)); [ $n -gt $2 ] && n=$2
     elif [ $1 -gt $2 ]; then n=$(($1 - $3)); [ $n -lt $2 ] && n=$2
@@ -31,7 +34,7 @@ while :; do
     [ $mhz -lt 1500 ] && mhz=1500; [ $mhz -gt 2400 ] && mhz=2400
     f=$(step $f $((64 + (mhz - 1500) * 140 / 900)) 16)
     t=$(step $t $((45000 + (mhz - 1500) * 17000 / 900)) 500)
-    echo $f > $FAN
+    printf '%3d\n' $f 1<> $FAN
     echo $t > "$D/temp.new" && mv -f "$D/temp.new" "$D/temp"
     sleep 1
 done
