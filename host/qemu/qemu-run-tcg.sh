@@ -30,7 +30,11 @@ if [ "$QEMU_ACCEL" = kvm ]; then A="-accel kvm -cpu host,host-phys-bits=off"
 else A="-accel tcg,thread=multi -cpu Haswell-noTSX"; fi
 # Full screen, so the window is the desktop's 1920 x 1080: a guest reboot takes the window's size as its display, and a
 # window beside the desktop's panels (1854 x 1011 on VMUbuntu24) is too small for the launcher panel. Ctrl+Alt+F leaves it.
-if [ "$QEMU_GL" = 1 ]; then G="-vga none -device virtio-vga-gl,xres=1920,yres=1080 -display sdl,gl=on -full-screen"
+# QEMU_FULLSCREEN=0 opens a normal window instead, so the host's desktop stays in reach when the guest starts at login
+# (tester, 2026-12-13). On a 1920 x 1080 desktop the picture is then scaled down a little; the guest still boots at
+# 1920 x 1080, but after a reboot inside the guest, stop QEMU and start it again.
+if [ "$QEMU_GL" = 1 ]; then G="-vga none -device virtio-vga-gl,xres=1920,yres=1080 -display sdl,gl=on"
+    [ "${QEMU_FULLSCREEN:-1}" = 0 ] || G="$G -full-screen"
     export LIBGL_ALWAYS_SOFTWARE=${LIBGL_ALWAYS_SOFTWARE:-1}
 else G="-vga std -display sdl"; fi
 exec ${QEMU_BIN:-qemu-system-x86_64} $A,phys-bits=36 -smp ${QEMU_SMP:-$(nproc)} -m 4G \

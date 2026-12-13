@@ -415,6 +415,9 @@ step 8 (since 2026-11-27, David). What it takes:
    With `QEMU_GL=1` QEMU's window opens full screen (`-full-screen`; Ctrl+Alt+F leaves it): after a reboot of the
    guest the virtio GPU takes the window's size, and a window beside the desktop's panels is smaller than the
    1920 x 1080 the launcher panel needs.
+   `QEMU_FULLSCREEN=0` opens a normal window instead; `tester` has it in `qemu-autostart.env` since 2026-12-13, so its
+   desktop stays in reach when the guest starts at login. Started this way the guest still has 1920 x 1080 (QEMU scales
+   the picture to the window); after a reboot inside the guest, stop QEMU and start it again.
    `qemu-autostart.sh` runs it under KVM with `QEMU_BIN=/opt/qemu-10.1.2/bin/qemu-system-x86_64` when that exists, and
    passes `QEMU_GL` on. To boot with this Screen once: sync in the guest, `kill $(cat output/qemu.pid)`, then on the
    VM's desktop (or with its `DISPLAY`) `QEMU_GL=1 ~/opticnerve-work/qemu-autostart.sh`. The emulated-CPU line (UBUNTU24)
