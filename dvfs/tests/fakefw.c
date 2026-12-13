@@ -1,5 +1,5 @@
 /* A stand-in for /system/bin/vcmailbox in the tests (make fake): it answers the tags dvfsmgr-rpi5 uses, like the
- * firmware, from a rate kept in the file "rate" beside it, or fails or hangs as the file "mode" there says (ok, fail,
+ * firmware, from a rate kept in the file "rate" beside it (and a temperature from "temp", when there is one), or fails or hangs as the file "mode" there says (ok, fail,
  * hang; stick: a set is answered with the rate asked for, but the rate stays). It never touches the hardware. A hanging call ends on SIGKILL, so a call that cannot be ended is not modelled.
  *
  *   vcmailbox TAG BUFBYTES REQBYTES VALUES...      prints the property buffer as words, as the real one does */
@@ -67,9 +67,17 @@ int main(int argc, char **argv)
     case 0x00030003: /* core voltage */
         answer(tag, 1, rate > 1500000000u ? 871000u : 750000u);
         break;
-    case 0x00030006: /* temperature */
-        answer(tag, 0, 45000u);
+    case 0x00030006: { /* temperature: 45 C, or the m°C in the file "temp" beside it (fakefan.sh writes one) */
+        unsigned t = 45000u;
+        path(p, sizeof p, "temp");
+        if ((f = fopen(p, "r"))) {
+            if (fscanf(f, "%u", &t) != 1)
+                t = 45000u;
+            fclose(f);
+        }
+        answer(tag, 0, t);
         break;
+    }
     case 0x00030046: /* throttled: one value word */
         printf("0x0000001c 0x80000000 0x%08x 0x00000004 0x80000004 0x00000000 0x00000000\n", tag);
         break;
