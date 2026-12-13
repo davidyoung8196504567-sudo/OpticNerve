@@ -108,8 +108,9 @@ class SimBackend:
     """A simulated Pi 5 and manager with the same commands and keys, for running the panel without a target."""
 
     def __init__(self):
-        self.levels = [2400, 2000, 1800, 1500]
-        self.mode, self.semi, self.level, self.temp, self.seq = "auto", 3, 3, 48.0, 0
+        self.levels = [2400, 2200, 2000, 1800, 1500]  # the boot start's levels on the Pi (opticnerve_deploy.py DVFS_LEVELS)
+        self.low = len(self.levels) - 1
+        self.mode, self.semi, self.level, self.temp, self.seq = "auto", self.low, self.low, 48.0, 0
         self.min = -1
         self.load = [5, 3, 2, 4]
         self.name = "simulated Pi 5"
@@ -122,9 +123,9 @@ class SimBackend:
         busy = (t // 20) % 2 == 1  # twenty seconds busy, twenty idle
         self.load = [min(100, max(0, (92 if busy else 6) + random.randint(-5, 5))) for _ in range(4)]
         off = self.temp >= 70
-        hi = 3 if off else 0
+        hi = self.low if off else 0
         if self.mode == "auto":
-            want = 0 if max(self.load) > 80 else 3
+            want = 0 if max(self.load) > 80 else self.low
             if self.min >= 0:
                 want = min(want, self.min)
         else:
@@ -458,14 +459,23 @@ def main():
         root.attributes("-topmost", True)
         root.after(500, lambda: root.attributes("-topmost", False))
     worker.start()
+    failed = []
     if a.snapshot:
-        root.after(int(a.after * 1000), lambda: (snapshot(root, a.snapshot), root.destroy()))
+        def snap():  # the window closes also when the grab fails (Wayland: X11 cannot grab the screen, tester 2026-12-13)
+            try:
+                snapshot(root, a.snapshot)
+            except Exception as e:
+                print(f"snapshot failed: {e}", file=sys.stderr)
+                failed.append(e)
+            finally:
+                root.destroy()
+        root.after(int(a.after * 1000), snap)
     try:
         root.mainloop()
     finally:
         worker.stop.set()
         worker.join(timeout=4)
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
