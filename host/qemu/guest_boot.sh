@@ -16,6 +16,7 @@ D=$(cd "$Q/../tools" && pwd)
 . "$D/on_env.sh"
 E=/data/opticnerve/etc
 S=/tmp/opticnerve-guest-boot
+PY=$(command -v python || command -v python3) || { echo "no python" >&2; exit 1; }   # Ubuntu has only python3
 case $1 in
 on)
 	shift
@@ -31,10 +32,10 @@ on)
 		rs chmod 644 $E/graphics-virtual-1080.conf
 		rm -rf $S
 		echo \"installed $E/screen.sh, SHA-256 \$(openssl dgst -sha256 -r $E/screen.sh | cut -c1-64)\"" || exit 1
-	python "$D/opticnerve_deploy.py" boot on "$@"
+	"$PY" "$D/opticnerve_deploy.py" boot on "$@"
 	;;
 off)
-	python "$D/opticnerve_deploy.py" boot off || exit 1
+	"$PY" "$D/opticnerve_deploy.py" boot off || exit 1
 	sh "$D/pi_ssh.sh" "rs rm -f $E/screen.sh $E/graphics-virtual-1080.conf; echo 'removed $E/screen.sh and its configuration'"
 	;;
 *)

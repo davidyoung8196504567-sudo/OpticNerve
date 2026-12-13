@@ -5,7 +5,11 @@ the x86_64 build of the OpticNerve agent on a target that needs no board. Each s
 it, and how to undo it. Every change is also recorded in [CONFIG_MANAGEMENT.md](CONFIG_MANAGEMENT.md) (row "QEMU
 host: UBUNTU24").
 
-**UBUNTU24 is retired as a QEMU host (David, 2026-11-27).** The QEMU target now runs on VMUbuntu24 only ("The same
+**The QEMU target runs on the host `tester` (10.30.1.131) since 2026-12-13: [The same on tester](#the-same-on-tester),
+at the end.** VMUbuntu24 is deleted (David, 2026-12-13); what this page says about it stays as the record of how it was
+set up. `host/qemu/tunnel.sh` still defaults to VMUbuntu24's address: give `ON_QEMU_HOST=10.30.1.131`.
+
+**UBUNTU24 is retired as a QEMU host (David, 2026-11-27).** The QEMU target then ran on VMUbuntu24 only ("The same
 on VMUbuntu24" and "The image's OpenGL Screen on VMUbuntu24" below). Steps 1 to 10 stay as the record of how it was
 done and as the base those sections build on. What they installed on UBUNTU24 is left there.
 
@@ -458,3 +462,46 @@ agent 57 s after it, our launcher panel on top; from its tiles the Developer Des
 **Undo:** `sudo rm -r /opt/qemu-10.1.2 ~/opticnerve-work/build`; the build packages with `apt remove`. The run script
 then runs the system's QEMU 8.2.2, which brings up this Screen too (step 4); without step 4's settings the guest falls
 back to the virtual display.
+
+## The same on tester
+
+The physical Ubuntu 24.04 host `tester` (10.30.1.131, i5-9400 with KVM, Intel UHD Graphics 630, GNOME on Xorg at
+1920 x 1080), set up on 2026-12-13. The guest runs under KVM with the image's OpenGL Screen, and its OpenGL ES is drawn
+by the host's GPU.
+
+- **Steps 2 to 5** in one script, run by David with `sudo`: `qemu-system-x86 qemu-system-gui qemu-system-modules-opengl
+  qemu-utils libvirt-daemon-system libvirt-clients bridge-utils mesa-utils` (QEMU 8.2.2, `1:8.2.2+ds-0ubuntu1.20`),
+  the groups, libvirtd, `/etc/qemu/bridge.conf` and the setuid bridge helper. No new login was needed: the desktop
+  session may open `/dev/kvm`. QEMU 10.1.2 is not built here; Ubuntu's runs this Screen. The script is
+  `~/opticnerve-work/setup-qemu-host.sh`.
+- **Step 7:** the image unpacked from `~/qnx805/images/qemu/` to `~/opticnerve-work/qemu-quickstart-20260902/`, the
+  `CID=` line added, the empty parts of `disk-qemu` freed (`fallocate -d`: 4.9 GB on disk instead of 48).
+- **OpenGL on the GPU:** `~/opticnerve-work/qemu-autostart.env` sets `QEMU_GL=${QEMU_GL-1}` and
+  `export LIBGL_ALWAYS_SOFTWARE=${LIBGL_ALWAYS_SOFTWARE-0}`. Start: `~/opticnerve-work/qemu-autostart.sh`. It is not in
+  the desktop's autostart, so it does not start with the host. Stop: `sync` in the guest, then
+  `kill $(cat ~/opticnerve-work/qemu-quickstart-20260902/qemu/output/qemu.pid)`.
+- **The guest** took 192.168.122.146 and is reached from this host without a tunnel: `ON_HOST=192.168.122.146`
+  before the host tools. First add this host's SSH key to the guest's `~/.ssh/authorized_keys`: without it the tools
+  try the key and fail before each password login, and after a few the guest's `sshd` (OpenSSH 10.3) closed every
+  connection for a while (probably its penalty for failed logins).
+- **Steps 8 and 10:** the x86_64 build of SDP 8.0.5 installed: `opticnerve` `cbee8a20`, `launch_panel` `ebf10bc3`,
+  `demo_panel` `dd41e7ee` (in `/data/home/qnxuser/`); `guest_boot.sh on`.
+
+Checked: Gears (`gles3-gears`), Maze and our demo panel opened from our launcher panel's tiles and were captured by the
+agent at 1920 x 1080; Gears and Maze were moving. Load, from the host's `/proc/<qemu>/fdinfo` over 5 s each: the GPU's
+render engine 1 % busy with the launcher panel alone and 17 % with Gears, QEMU's CPU 52 % and 148 % of one core. After
+a reboot of the guest (`shutdown` in it) the agent answered 17 s after the command, with the launcher panel on top.
+The power panel has no tile here: the DVFS manager is the Pi 5's.
+
+**The SDP 8.0.6 build on this guest, 2026-12-13:** `opticnerve` `7e57748a`, `launch_panel` `226b5c6b` and `demo_panel`
+`eb451a5b` installed and left there (the guest's image is still 8.0.5). `core_test` by hand: 345 checks, 0 failed.
+`tests/regression/test_target.py` with `--pi`: 10 of 11 normal tests and all 5 watched ones passed; there is no mouse
+to hold here, so that test had nothing to hold. Left out: `test_dvfs.py` (the Pi 5's firmware) and
+`test_core_test_on_the_target` (it builds for aarch64le). The one failure is `test_robustness`, check RB03: the slowest
+full frame beside a stalled client must come in under 2.0 s. It is not the 8.0.6 build: `robustness.py` run four times
+with each build gave 2.28, 2.13, 1.99 and 2.04 s with 8.0.6, and 1.66, 2.01, 2.11 and 2.05 s with 8.0.5, so each failed
+3 of 4; all its other checks passed in every run. On the Pi the test passes with both. Why full frames are slow here
+has not been found (0.2 to 1.2 s for a single one, but under 0.12 s right after the test's 208 connections). The Java
+tests have not been run on this guest.
+
+**Undo:** stop the guest, `rm -r ~/opticnerve-work`, then the undo of steps 2 to 5.
