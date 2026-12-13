@@ -492,7 +492,7 @@ by the host's GPU.
 - **OpenGL on the GPU:** `~/opticnerve-work/qemu-autostart.env` sets `QEMU_GL=${QEMU_GL-1}` and
   `export LIBGL_ALWAYS_SOFTWARE=${LIBGL_ALWAYS_SOFTWARE-0}`. Start: `~/opticnerve-work/qemu-autostart.sh`. Since
   2026-12-13 (David) it also starts when `tester` logs in to the desktop: `host/qemu/opticnerve-qemu.desktop` in
-  `~/.config/autostart/` (undo: delete it there); not yet seen through a login. Stop: `sync` in the guest, then
+  `~/.config/autostart/` (undo: delete it there); seen through a real login the same day, after a power cut. Stop: `sync` in the guest, then
   `kill $(cat ~/opticnerve-work/qemu-quickstart-20260902/qemu/output/qemu.pid)`.
 - **The guest** took 192.168.122.146 and is reached from this host without a tunnel: `ON_HOST=192.168.122.146`
   before the host tools. First add this host's SSH key to the guest's `~/.ssh/authorized_keys`: without it the tools
@@ -505,7 +505,8 @@ Checked: Gears (`gles3-gears`), Maze and our demo panel opened from our launcher
 agent at 1920 x 1080; Gears and Maze were moving. Load, from the host's `/proc/<qemu>/fdinfo` over 5 s each: the GPU's
 render engine 1 % busy with the launcher panel alone and 17 % with Gears, QEMU's CPU 52 % and 148 % of one core. After
 a reboot of the guest (`shutdown` in it) the agent answered 17 s after the command, with the launcher panel on top.
-The power panel has no tile here: the DVFS manager is the Pi 5's.
+The power panel had no tile here at first, as the DVFS manager is the Pi 5's; since later that day it runs with a
+simulated firmware (below).
 
 **The SDP 8.0.6 build on this guest, 2026-12-13:** `opticnerve` `7e57748a`, `launch_panel` `226b5c6b` and `demo_panel`
 `eb451a5b` installed and left there (the guest's image is still 8.0.5). `core_test` by hand: 345 checks, 0 failed.
@@ -517,5 +518,60 @@ with each build gave 2.28, 2.13, 1.99 and 2.04 s with 8.0.6, and 1.66, 2.01, 2.1
 3 of 4; all its other checks passed in every run. On the Pi the test passes with both. Why full frames are slow here
 has not been found (0.2 to 1.2 s for a single one, but under 0.12 s right after the test's 208 connections). The Java
 tests have not been run on this guest.
+
+**The power panel on this guest, with a simulated firmware (David, 2026-12-13)**, to record and check the panel's tests
+without the Pi. The guest has no `vcmailbox`, so the DVFS manager is built to call `dvfs/tests/fakefw.c` instead, and
+`dvfs/tests/fakefan.sh` adds a fan and a temperature that follow the clock. **All its values are simulated:** 2400 MHz
+changes what the panel shows, not the guest's speed, so nothing recorded here says how fast or how warm a Pi is.
+
+1. Build, in `dvfs/`, with the SDP's environment set (SDP 8.0.5 here; the Windows host's build was byte-identical):
+
+   ```bash
+   make ARCH=x86_64 all
+   make ARCH=x86_64 fake FAKE_FW=/data/opticnerve/dvfs/fakefw/vcmailbox
+   ```
+
+   Put `power_panel`, `dvfs_hold` and `dvfs_core_test` from `build/x86_64/` and **`dvfsmgr-rpi5` from
+   `build/x86_64/fake/`** in one folder. On `tester`: `~/opticnerve-work/builds/dvfs-x86_64-fake/install/`.
+2. Install, with `ON_HOST` and `ON_SSH_HOST` set to the guest, never the Pi:
+   `python3 host/tools/opticnerve_deploy.py dvfs install FOLDER`. Then copy `build/x86_64/fake/vcmailbox` and
+   `dvfs/tests/fakefan.sh` to `/data/opticnerve/dvfs/fakefw/` on the guest, the folder and both files root's, mode 755
+   (the manager runs `vcmailbox` as root).
+3. The launcher runs the panel as `qnxuser`, and only root and group 523 (`mbox`, which the Pi's image has and this one
+   lacks) may set a level. Without it the panel shows the values, but a click on a speed only gives "No DVFS Manager".
+   As root on the guest:
+
+   ```bash
+   cp -p /system/etc/group /data/opticnerve/dvfs/group.before-mbox
+   echo 'mbox::523:qnxuser' >> /system/etc/group
+   ```
+
+4. Start both, as root on the guest. **Neither starts at boot**, so do this again after every restart of the guest:
+
+   ```bash
+   sh /data/opticnerve/dvfs/bin/dvfsmgr.sh start -l 2400,2200,2000,1800,1500
+   nohup sh /data/opticnerve/dvfs/fakefw/fakefan.sh > /data/var/log/fakefan.log 2>&1 < /dev/null &
+   ```
+
+   The first time, restart the launcher panel as well (`sh host/tools/launch_panel.sh stop`, then `start`), so that it
+   shows the Power Panel tile.
+
+Checked on 2026-12-13 through VNC, with the guest at 4 CPUs (4 load bars, as on the Pi): `dvfs_core_test` 90 of 90;
+each speed button and Auto, 7 of 7 clicks, against `/dev/dvfs_ext`; the panel's X while holding 2400 MHz closes it and
+the manager returns to Auto. At 2400 MHz the fan goes from 25 % to 80 % in 9 s and the temperature from 45 to 62 C in
+about 36 s, and both come back in Auto, below the manager's limits. Known:
+
+- LauncherTest's LP16 is for the Power Panel 2 tile, which is not installed here; this panel's is LP13
+  (`-only="Power Panel"`). Its key chord closed the panel in 6 of 7 runs; in the other, and in the one run with
+  Terminal, the window switcher did not appear. The cause has not been found. The panel's X worked each time.
+- With 6 CPUs, before that restart, one of 17 clicks (2200 MHz) ended in Auto while another viewer was connected; not
+  seen again.
+- After a change the graph's clock line can have a short gap: the manager reports the clock as unknown until its next
+  sample, up to 1 s later. A test should not compare the graph's area.
+- A viewer left open through a restart of the guest stays on a dead connection of the relay (step 9): reopen it.
+
+Undo, as root on the guest, in this order: end `fakefan.sh` with `kill` (it removes `/dev/fan` and its files), then
+`cp -p /data/opticnerve/dvfs/group.before-mbox /system/etc/group`; then from the host
+`opticnerve_deploy.py dvfs undo`, which stops the manager and deletes `/data/opticnerve/dvfs/`.
 
 **Undo:** stop the guest, `rm -r ~/opticnerve-work`, then the undo of steps 2 to 5.
