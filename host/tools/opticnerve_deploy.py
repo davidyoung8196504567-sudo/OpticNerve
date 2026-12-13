@@ -90,6 +90,19 @@ def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+# Ends a running launcher panel and waits until its file can be written. On the Pi the file stays "Resource busy" for 0.5
+# to 1.5 s after the process has gone (measured 2026-12-13), so the file is tried too: opened to append, nothing
+# written. Run before install changes any file, so a panel that stays leaves the installation as it was.
+END_PANEL = f"""rs slay -f launch_panel >/dev/null 2>&1 || true
+        i=0
+        until ! rs pidin -f n | grep -q launch_panel &&
+            rs sh -c '[ ! -e {DEST}/bin/launch_panel ] || true >> {DEST}/bin/launch_panel' 2>/dev/null; do
+            [ $i -lt 10 ] || {{ echo 'the launcher panel still runs, or its file is busy, after 10 s: nothing installed'; exit 1; }}
+            sleep 1
+            i=$((i + 1))
+        done"""
+
+
 def install(binary):
     binary = Path(binary)
     if not binary.is_file():
@@ -110,8 +123,7 @@ def install(binary):
         copy(panel, f"{STAGE}/launch_panel")
         copy(icon, f"{STAGE}/opticnerve_mark.png")
         copy(picon, f"{STAGE}/power_panel_icon.png")
-    PANEL = f"""rs slay -f launch_panel 2>/dev/null || true   # a running launcher panel is replaced, not copied over
-        rs cp {STAGE}/launch_panel {DEST}/bin/launch_panel
+    PANEL = f"""rs cp {STAGE}/launch_panel {DEST}/bin/launch_panel
         rs chown root:root {DEST}/bin/launch_panel
         rs chmod 755 {DEST}/bin/launch_panel
         rs mkdir -p {DEST}/share
@@ -123,6 +135,7 @@ def install(binary):
         rs chmod 644 {DEST}/share/power_panel_icon.png""" if panel.is_file() else ""
     out = remote(f"""
         set -e
+        {END_PANEL if panel.is_file() else ""}
         rs mkdir -p {DEST}/bin {DEST}/etc {DEST}/var
         rs cp {STAGE}/opticnerve {DEST}/bin/opticnerve
         rs chown root:root {DEST}/bin/opticnerve

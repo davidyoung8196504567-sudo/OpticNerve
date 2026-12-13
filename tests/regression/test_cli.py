@@ -84,6 +84,42 @@ def test_deploy_dvfs_usage(safe_target):
         assert rc != 0 and "dvfs install [FOLDER]" in out, (args, out)
 
 
+@pytest.mark.parametrize("gone,free", [(0, 0), (3, 3), (0, 2), (99, 99), (0, 99)])
+def test_deploy_install_waits_for_the_panel(gone, free, need_sh, safe_target, tmp_path):
+    """install's script for the target, run here with stand-in commands: nothing is changed while a launcher panel
+    still runs (until GONE seconds) or its file is still busy (until FREE, on QNX later than GONE), and nothing at
+    all when that does not end."""
+    (tmp_path / "opticnerve").write_bytes(b"agent")
+    (tmp_path / "launch_panel").write_bytes(b"panel")
+    driver = ("import os, sys; sys.path.insert(0, sys.argv[1]); os.environ['ON_VNC_PASSWORD'] = 'x'\n"
+              "import opticnerve_deploy as d\n"
+              "d.copy = lambda *a: None\n"
+              "d.remote = lambda s, **k: (print(s), sys.exit(0)) if 'passwd -passfile' in s else ''\n"
+              "d.install(sys.argv[2])\n")
+    rc, script = run([sys.executable, "-c", driver, str(TOOLS), str(tmp_path / "opticnerve")], env=safe_target)
+    assert rc == 0 and "launch_panel" in script, script
+    stubs = f"""n=0
+sleep() {{ n=$((n + 1)); }}
+rs() {{
+    case "$1" in
+    pidin) [ $n -ge {gone} ] || echo ' 1 bin/launch_panel' ;;
+    sh) case "$3" in *'>> '*launch_panel*) [ $n -ge {free} ] ;; *) echo "did after $n: $*" ;; esac ;;
+    *) echo "did after $n: $*" ;;
+    esac
+}}
+printf() {{ :; }}; rm() {{ :; }}; sha256sum() {{ :; }}; ls() {{ :; }}
+"""
+    # the one redirection into the target's stage folder goes to the scratch folder instead
+    script = re.sub(r"/data/home/\w+/\.opticnerve-stage/pw", (tmp_path / "pw").as_posix(), script)
+    rc, out = run([need_sh, "-s"], env=safe_target, input=stubs + script)
+    did = re.findall(r"did after (\d+): (.*)", out)
+    if free == 99:
+        assert rc != 0 and "nothing installed" in out and not did, out
+    else:
+        assert rc == 0 and any(c.startswith("cp ") and "bin/launch_panel" in c for _, c in did), out
+        assert {int(n) for n, _ in did} == {free}, out
+
+
 def test_deploy_dvfs_install_needs_a_build(safe_target, tmp_path):
     """dvfs install refuses a folder without make's files in dvfs/, before it needs the password or the target."""
     (tmp_path / "dvfsmgr-rpi5").write_bytes(b"x")
