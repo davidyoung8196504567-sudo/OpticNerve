@@ -1,0 +1,8 @@
+# Started by opticnerve-qemu-vnc.socket at the first connection; relays each one to the guest.
+[Unit]
+Description=Relay to the OpticNerve server of the QNX QEMU guest
+Requires=opticnerve-qemu-vnc.socket
+After=opticnerve-qemu-vnc.socket
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd 192.168.122.146:5901

@@ -303,6 +303,14 @@ sh host/qemu/tunnel.sh stop
 
 The forwards listen on 127.0.0.2 only, and the tunnel ends with its `ssh` process (or a reboot of either host).
 
+**Since 2026-12-13, on `tester`, without a tunnel (David):** other hosts connect to `10.30.1.131:5901`
+(`ON_HOST=10.30.1.131`, the guest's VNC password). `tester` runs no SSH server, so a user's systemd socket relays that
+port to the guest: `host/qemu/opticnerve-qemu-vnc.socket` and `.service`, copied to `~/.config/systemd/user/`; how to
+start and undo it is in the first file. It listens on IPv4 only (the host has public IPv6 addresses) and while `tester`
+is logged in. The guest's SSH is not relayed, so the host tools that log in to the target do not work from elsewhere,
+and the agent sees every such client as 192.168.122.1. Checked the same day: a login and a 1920 x 1080 frame through the
+host's LAN address, and the server's greeting from the Pi (10.30.1.116).
+
 ## 10. The agent and DemoTest on the guest
 
 From the Windows host, with the tunnel up, 2026-11-20 21:10 to 21:20 (`ON_LOGIN_PASSWORD` is the guest's `qnxuser`
@@ -477,8 +485,9 @@ by the host's GPU.
 - **Step 7:** the image unpacked from `~/qnx805/images/qemu/` to `~/opticnerve-work/qemu-quickstart-20260902/`, the
   `CID=` line added, the empty parts of `disk-qemu` freed (`fallocate -d`: 4.9 GB on disk instead of 48).
 - **OpenGL on the GPU:** `~/opticnerve-work/qemu-autostart.env` sets `QEMU_GL=${QEMU_GL-1}` and
-  `export LIBGL_ALWAYS_SOFTWARE=${LIBGL_ALWAYS_SOFTWARE-0}`. Start: `~/opticnerve-work/qemu-autostart.sh`. It is not in
-  the desktop's autostart, so it does not start with the host. Stop: `sync` in the guest, then
+  `export LIBGL_ALWAYS_SOFTWARE=${LIBGL_ALWAYS_SOFTWARE-0}`. Start: `~/opticnerve-work/qemu-autostart.sh`. Since
+  2026-12-13 (David) it also starts when `tester` logs in to the desktop: `host/qemu/opticnerve-qemu.desktop` in
+  `~/.config/autostart/` (undo: delete it there); not yet seen through a login. Stop: `sync` in the guest, then
   `kill $(cat ~/opticnerve-work/qemu-quickstart-20260902/qemu/output/qemu.pid)`.
 - **The guest** took 192.168.122.146 and is reached from this host without a tunnel: `ON_HOST=192.168.122.146`
   before the host tools. First add this host's SSH key to the guest's `~/.ssh/authorized_keys`: without it the tools

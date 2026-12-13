@@ -1,0 +1,15 @@
+# Makes the QNX QEMU guest's OpticNerve server reachable from the LAN: other hosts connect to this Linux host's
+# address, port 5901, as they connect to the Pi's. With opticnerve-qemu-vnc.service next to it, in
+# ~/.config/systemd/user/ of the user who runs the guest (docs/QEMU_BRINGUP.md, step 9). No root needed; runs while
+# that user is logged in. IPv4 only, on purpose: the host may have public IPv6 addresses. The guest's SSH is not relayed.
+#   systemctl --user daemon-reload && systemctl --user enable --now opticnerve-qemu-vnc.socket
+# Undo: systemctl --user disable --now opticnerve-qemu-vnc.socket opticnerve-qemu-vnc.service; remove both files.
+[Unit]
+Description=OpticNerve server of the QNX QEMU guest, on the LAN
+
+[Socket]
+ListenStream=0.0.0.0:5901
+NoDelay=true
+
+[Install]
+WantedBy=sockets.target
