@@ -252,7 +252,8 @@ def test_deploy_netlog_block_runs(need_sh, safe_target, tmp_path):
     """boot.sh's network log run by the host's sh with stand-ins, the waits scaled down: a numbered file per boot (after
     000009 comes 000010: not octal), the newest 20 kept and other files left alone; the start order first, then the two
     passes to the end; a command that does not end (ifconfig, as with an io-sock that does not answer) is given up and
-    named, and the ones after it still run."""
+    named, and the ones after it still run. Then the system log's copies: replaced each time, the newest 5 kept, until a
+    later run has begun a newer log."""
     rc, block = py("-c", f"import sys; sys.path.insert(0, {str(TOOLS)!r}); import opticnerve_deploy as d; "
                    "print(d.netlog_block(), end='')", env=safe_target)
     assert rc == 0, block
@@ -262,6 +263,7 @@ def test_deploy_netlog_block_runs(need_sh, safe_target, tmp_path):
     stand_ins.mkdir()
     for n in range(1, 10):
         (d / f"{n:06d}.log").write_text("old\n")
+        (d / f"{n:06d}.syslog").write_text("old\n")
     (d / "notes.txt").write_text("kept\n")
     for name in ("slog2info", "gpio-rp1", "msix-rp1", "pidin", "ifconfig", "netstat", "arp", "sysctl", "ping", "sync"):
         says = "default 10.0.0.1 UG" if name == "netstat" else f"{name} says $*"
@@ -269,7 +271,8 @@ def test_deploy_netlog_block_runs(need_sh, safe_target, tmp_path):
                                       newline="\n")
         os.chmod(stand_ins / name, 0o755)
     for a, b in (("/data/opticnerve/var/netlog", d.as_posix()), ("PATH=/proc/boot:", f"PATH={tp}:/proc/boot:"),
-                 ("for w in 60 240", "for w in 1 1"), ("-lt 10 ]", "-lt 2 ]"), ("tail -n +21", "tail -n +6")):
+                 ("for w in 60 240", "for w in 1 1"), ("-lt 10 ]", "-lt 2 ]"), ("tail -n +21", "tail -n +6"),
+                 ("sleep 600", "sleep 1")):
         assert a in block, a
         block = block.replace(a, b)
     (tmp_path / "boot.sh").write_text(block, newline="\n")
@@ -288,6 +291,18 @@ def test_deploy_netlog_block_runs(need_sh, safe_target, tmp_path):
         assert text.count(said) == 2, (said, text)
     assert sorted(f.name for f in d.glob("*.log")) == [f"{n:06d}.log" for n in range(6, 11)]   # 5 kept here
     assert (d / "notes.txt").exists()
+    copy = d / "000010.syslog"
+    time.sleep(2)
+    assert copy.read_text().startswith("syslog: boot 000010: ") and "slog2info says \n" in copy.read_text()
+    assert sorted(f.name for f in d.glob("*.syslog")) == [f"{n:06d}.syslog" for n in range(6, 11)]
+    copy.unlink()
+    time.sleep(3)
+    assert copy.exists()   # copied again
+    (d / "000011.log").write_text("a later run\n")
+    time.sleep(3)
+    copy.unlink()
+    time.sleep(3)
+    assert not copy.exists()   # ended
 
 
 @pytest.mark.parametrize("setting,args,starts_with", [("0", [], "-nopointer"), ("1", [], None), (None, [], None),

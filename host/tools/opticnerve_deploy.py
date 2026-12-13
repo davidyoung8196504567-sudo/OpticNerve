@@ -13,7 +13,8 @@
                                                               post_startup.sh.orig-opticnerve) and writes
                                                               /data/opticnerve/etc/boot.sh; starts nothing now.
                                                               Each boot also writes a network log to
-                                                              /data/opticnerve/var/netlog/ (the newest 20 kept).
+                                                              /data/opticnerve/var/netlog/ (the newest 20 kept), and
+                                                              copies the system log there every 10 minutes.
                                                               -dvfs: also the DVFS manager, when installed, 120 s
                                                               after boot; -sd8 (with -dvfs): the next boot first
                                                               reads the clock for 90 s (SD8). boot on without -dvfs
@@ -218,7 +219,7 @@ DVFS_BOOT = "/dev/shmem/opticnerve-dvfs-boot"   # this boot's start of the manag
 DVFS_START_ENV = "env PATH=/usr/bin:/proc/boot:/system/bin"
 DVFS_LEVELS = "2400,2200,2000,1800,1500"   # the levels the boot start gives the manager (David, 2026-12-08)
 SD8_STOP = f"{DVFS}/sd8-stop"   # the end of the 120 s wait: SD8 stops reading (root's folder, not /dev/shmem)
-NETLOG, NETLOG_KEEP = f"{DEST}/var/netlog", 20   # boot.sh's network log, one file per boot
+NETLOG, NETLOG_KEEP, SYSLOG_KEEP = f"{DEST}/var/netlog", 20, 5   # boot.sh's network log and system log copy, per boot
 HOOK_MARK = "# OpticNerve agent at boot"
 HOOK = f"{HOOK_MARK} (host/tools/opticnerve_deploy.py boot on|off)\\n[ -x {BOOT} ] && {BOOT} &\\n"
 
@@ -239,11 +240,14 @@ def netlog_block():
         "# push it out of slogger2's memory, then 60 s and 300 s after this script starts the network's state, its\n"
         "# counters and the Ethernet's reset pin (GPIO 32) and interrupt (RP1 6). It only reads, and pings the\n"
         "# gateway. In the background; a command that has not ended after 10 s (io-sock not answering) is left behind\n"
-        "# and the log says so. Forked twice, as the DVFS manager's start below.\n"
+        "# and the log says so. Then, every 10 minutes, the whole system log is copied to NNNNNN.syslog of the same\n"
+        f"# number (replaced each time, the newest {SYSLOG_KEEP} kept), to show what came before a hang or a restart; that ends when\n"
+        "# a later run of this script has begun a newer log. Forked twice, as the DVFS manager's start below.\n"
         "( (trap '' HUP; umask 077\n"
         "\tPATH=/proc/boot:/system/bin:/usr/bin:$PATH; export PATH\n"
         f"\td={NETLOG}; mkdir -p $d || exit\n"
-        "\tn=$(ls $d | grep '^[0-9][0-9]*[.]log$' | sort | tail -1); n=${n%.log}\n"
+        "\tnewest() { ls $d | grep '^[0-9][0-9]*[.]log$' | sort | tail -1; }\n"
+        "\tn=$(newest); n=${n%.log}\n"
         "\twhile [ \"${n#0}\" != \"$n\" ]; do n=${n#0}; done   # no leading zeros: not octal\n"
         "\tn=$(printf %06d $((${n:-0} + 1))); exec > $d/$n.log 2>&1; rm -f $d/.done.*; c=0\n"
         "\trun() {\n"
@@ -262,7 +266,12 @@ def netlog_block():
         "\t\trun sh -c 'g=$(netstat -rn -f inet | awk \"/^default/ { print \\$2; exit }\"); echo \"gateway ${g:-none}\"\n"
         "\t\t\t[ -z \"$g\" ] || ping -c 3 $g'\n"
         "\t\trun netstat -I cgem0; sync\n"
-        "\tdone; echo \"netlog: end: $(date)\"; sync) & ) < /dev/null > /dev/null 2>&1\n")
+        "\tdone; echo \"netlog: end: $(date)\"; sync\n"
+        "\twhile [ \"$(newest)\" = $n.log ]; do\n"
+        "\t\t{ echo \"syslog: boot $n: $(date)\"; slog2info; } > $d/.syslog.new 2>&1 && mv $d/.syslog.new $d/$n.syslog; sync\n"
+        f"\t\tls $d | grep '^[0-9][0-9]*[.]syslog$' | sort -r | tail -n +{SYSLOG_KEEP + 1} | while read f; do rm -f $d/$f; done\n"
+        "\t\tsleep 600 || exit\n"
+        "\tdone) & ) < /dev/null > /dev/null 2>&1\n")
 
 
 def dvfs_block():
