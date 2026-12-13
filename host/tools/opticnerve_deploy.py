@@ -12,6 +12,8 @@
                                                               /system/etc/startup/post_startup.sh (a backup kept as
                                                               post_startup.sh.orig-opticnerve) and writes
                                                               /data/opticnerve/etc/boot.sh; starts nothing now.
+                                                              Each boot also writes a network log to
+                                                              /data/opticnerve/var/netlog/ (the newest 20 kept).
                                                               -dvfs: also the DVFS manager, when installed, 120 s
                                                               after boot; -sd8 (with -dvfs): the next boot first
                                                               reads the clock for 90 s (SD8). boot on without -dvfs
@@ -216,6 +218,7 @@ DVFS_BOOT = "/dev/shmem/opticnerve-dvfs-boot"   # this boot's start of the manag
 DVFS_START_ENV = "env PATH=/usr/bin:/proc/boot:/system/bin"
 DVFS_LEVELS = "2400,2200,2000,1800,1500"   # the levels the boot start gives the manager (David, 2026-12-08)
 SD8_STOP = f"{DVFS}/sd8-stop"   # the end of the 120 s wait: SD8 stops reading (root's folder, not /dev/shmem)
+NETLOG, NETLOG_KEEP = f"{DEST}/var/netlog", 20   # boot.sh's network log, one file per boot
 HOOK_MARK = "# OpticNerve agent at boot"
 HOOK = f"{HOOK_MARK} (host/tools/opticnerve_deploy.py boot on|off)\\n[ -x {BOOT} ] && {BOOT} &\\n"
 
@@ -225,6 +228,41 @@ def flag_clear():
     by anyone)."""
     f = DVFS_BOOT
     return f"if [ -h {f} ] || {{ [ -e {f} ] && ! {{ [ -f {f} ] && [ -O {f} ]; }}; }}; then rm -rf {f}; fi"
+
+
+def netlog_block():
+    """boot.sh's network log (David, 2026-12-13): the Pi has come up without a usable network after a restart, and the
+    system log is in memory only, so the power cycle that mends it also loses the evidence."""
+    return (
+        f"# The network log: one file per boot in {NETLOG}/, numbered (the clock may still be at 1970), the\n"
+        f"# newest {NETLOG_KEEP} kept, readable by root only. It holds the start order (slm) saved at once, before newer lines\n"
+        "# push it out of slogger2's memory, then 60 s and 300 s after this script starts the network's state, its\n"
+        "# counters and the Ethernet's reset pin (GPIO 32) and interrupt (RP1 6). It only reads, and pings the\n"
+        "# gateway. In the background; a command that has not ended after 10 s (io-sock not answering) is left behind\n"
+        "# and the log says so. Forked twice, as the DVFS manager's start below.\n"
+        "( (trap '' HUP; umask 077\n"
+        "\tPATH=/proc/boot:/system/bin:/usr/bin:$PATH; export PATH\n"
+        f"\td={NETLOG}; mkdir -p $d || exit\n"
+        "\tn=$(ls $d | grep '^[0-9][0-9]*[.]log$' | sort | tail -1); n=${n%.log}\n"
+        "\twhile [ \"${n#0}\" != \"$n\" ]; do n=${n#0}; done   # no leading zeros: not octal\n"
+        "\tn=$(printf %06d $((${n:-0} + 1))); exec > $d/$n.log 2>&1; rm -f $d/.done.*; c=0\n"
+        "\trun() {\n"
+        "\t\tc=$((c + 1)); m=$d/.done.$c; echo \"## $*\"; (\"$@\"; echo \"rc $?\"; true > $m) &\n"
+        "\t\tj=0; while [ ! -e $m ] && [ $j -lt 10 ]; do sleep 1; j=$((j + 1)); done\n"
+        "\t\t[ -e $m ] && rm -f $m || echo \"## not ended after 10 s: $*\"\n"
+        "\t}\n"
+        "\techo \"netlog: boot $n: $(date)\"; run slog2info -b slm; sync\n"
+        f"\tls $d | grep '^[0-9][0-9]*[.]log$' | sort -r | tail -n +{NETLOG_KEEP + 1} | while read f; do rm -f $d/$f; done\n"
+        "\tfor w in 60 240; do\n"
+        "\t\tsleep $w; echo; echo \"netlog: $w s later: $(date)\"\n"
+        "\t\trun slog2info -b slm,pci_server,msix_rp1,io_sock,dhcpcd,devb_sdmmc_bcm2712,devb_nvme,io_usb_otg\n"
+        "\t\trun gpio-rp1 get 32; run msix-rp1 6; run pidin ar; sync\n"
+        "\t\trun ifconfig -v; run netstat -rn; run arp -an; run netstat -I cgem0\n"
+        "\t\trun sysctl dev.miibus; run sysctl dev.cgem; sync\n"
+        "\t\trun sh -c 'g=$(netstat -rn -f inet | awk \"/^default/ { print \\$2; exit }\"); echo \"gateway ${g:-none}\"\n"
+        "\t\t\t[ -z \"$g\" ] || ping -c 3 $g'\n"
+        "\t\trun netstat -I cgem0; sync\n"
+        "\tdone; echo \"netlog: end: $(date)\"; sync) & ) < /dev/null > /dev/null 2>&1\n")
 
 
 def dvfs_block():
@@ -331,6 +369,7 @@ def boot(args):
                 f"# Starts the OpticNerve agent at boot (as root), and the launcher panel when it is installed, from the\n"
                 f"# line `opticnerve_deploy.py boot on` added to\n"
                 f"# {POST}. Written by that step; `boot off` deletes it.\n"
+                + netlog_block() +
                 "# A target whose image's own Screen does not suit keeps a script that restarts it in etc/screen.sh\n"
                 "# (the QEMU guest without a GPU: host/qemu/guest_boot.sh); it runs first.\n"
                 f"if [ -x {SCREEN_SH} ]; then echo \"boot: $(date): screen.sh\" >> {log}; {SCREEN_SH} >> {log} 2>&1; fi\n"

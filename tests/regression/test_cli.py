@@ -248,6 +248,48 @@ def test_deploy_dvfs_block_runs(case, call, wait, sd8_says, started, need_sh, sa
     assert not (tmp_path / "dvfs/sd8").exists() and not (tmp_path / "dvfs/sd8-stop").exists()
 
 
+def test_deploy_netlog_block_runs(need_sh, safe_target, tmp_path):
+    """boot.sh's network log run by the host's sh with stand-ins, the waits scaled down: a numbered file per boot (after
+    000009 comes 000010: not octal), the newest 20 kept and other files left alone; the start order first, then the two
+    passes to the end; a command that does not end (ifconfig, as with an io-sock that does not answer) is given up and
+    named, and the ones after it still run."""
+    rc, block = py("-c", f"import sys; sys.path.insert(0, {str(TOOLS)!r}); import opticnerve_deploy as d; "
+                   "print(d.netlog_block(), end='')", env=safe_target)
+    assert rc == 0, block
+    d, stand_ins = tmp_path / "netlog", tmp_path / "standins"
+    tp = re.sub(r"^([A-Za-z]):/", lambda m: f"/{m.group(1).lower()}/", stand_ins.as_posix())   # as above
+    d.mkdir()
+    stand_ins.mkdir()
+    for n in range(1, 10):
+        (d / f"{n:06d}.log").write_text("old\n")
+    (d / "notes.txt").write_text("kept\n")
+    for name in ("slog2info", "gpio-rp1", "msix-rp1", "pidin", "ifconfig", "netstat", "arp", "sysctl", "ping", "sync"):
+        says = "default 10.0.0.1 UG" if name == "netstat" else f"{name} says $*"
+        (stand_ins / name).write_text(f"#!/bin/sh\n{'sleep 8' if name == 'ifconfig' else ''}\necho \"{says}\"\n",
+                                      newline="\n")
+        os.chmod(stand_ins / name, 0o755)
+    for a, b in (("/data/opticnerve/var/netlog", d.as_posix()), ("PATH=/proc/boot:", f"PATH={tp}:/proc/boot:"),
+                 ("for w in 60 240", "for w in 1 1"), ("-lt 10 ]", "-lt 2 ]"), ("tail -n +21", "tail -n +6")):
+        assert a in block, a
+        block = block.replace(a, b)
+    (tmp_path / "boot.sh").write_text(block, newline="\n")
+    r = subprocess.run([need_sh, str(tmp_path / "boot.sh")], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                       timeout=30)   # not run(): as in test_deploy_dvfs_block_runs
+    assert r.returncode == 0, r.stdout + r.stderr
+    log, end = d / "000010.log", time.monotonic() + 90
+    while time.monotonic() < end and not (log.exists() and "netlog: end" in log.read_text()):
+        time.sleep(0.5)
+    text = log.read_text()
+    assert "netlog: end" in text, text
+    assert text.startswith("netlog: boot 000010: ") and text.index("says -b slm\n") < text.index("1 s later"), text
+    assert text.count("## not ended after 10 s: ifconfig -v") == 2 and text.count("## not ended") == 2, text
+    for said in ("gpio-rp1 says get 32", "msix-rp1 says 6", "sysctl says dev.cgem\n", "gateway 10.0.0.1",
+                 "ping says -c 3 10.0.0.1"):
+        assert text.count(said) == 2, (said, text)
+    assert sorted(f.name for f in d.glob("*.log")) == [f"{n:06d}.log" for n in range(6, 11)]   # 5 kept here
+    assert (d / "notes.txt").exists()
+
+
 @pytest.mark.parametrize("setting,args,starts_with", [("0", [], "-nopointer"), ("1", [], None), (None, [], None),
                                                        ("1", ["-nopointer"], "-nopointer")])
 def test_deploy_start_pointer_setting(setting, args, starts_with, safe_target):

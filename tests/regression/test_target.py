@@ -384,11 +384,14 @@ def test_start_at_boot_hook(target):
     # the guard, the panel's whole command (in the background), then the agent
     assert len(lines) == 3 and lines[0].endswith("! pidin -f n | grep -q launch_panel; then") \
         and lines[1].split(":", 1)[1].strip() == panel and "exec " in lines[2], out
-    # the DVFS manager's start (boot on -dvfs), when there: as this checkout writes it
     rc, script = pi_ssh(f"cat {boot}")
+    sys.path.insert(0, str(TOOLS))
+    import opticnerve_deploy
+    # the network log, when there (a boot.sh from before 2026-12-13 has none): as this checkout writes it
+    if opticnerve_deploy.NETLOG in script:
+        assert opticnerve_deploy.netlog_block() in script.replace("\r\n", "\n"), script
+    # the DVFS manager's start (boot on -dvfs), when there: as this checkout writes it
     if any("dvfsmgr.sh start" in l for l in script.splitlines() if not l.lstrip().startswith("#")):
-        sys.path.insert(0, str(TOOLS))
-        import opticnerve_deploy
         assert opticnerve_deploy.dvfs_block() in script.replace("\r\n", "\n"), script
         # and what it did this boot: once the flag says done and the manager it started runs, dvfsmgr.sh knows its
         # guardian (under boot's own sh it did not: R-005 round 5)
