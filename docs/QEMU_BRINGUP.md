@@ -194,7 +194,9 @@ From an SSH login the same needs `DISPLAY=:0 XAUTHORITY=/run/user/1000/gdm/Xauth
 **Host processor.** Use a host with a Haswell-class or newer x86_64 processor (Intel 2013 or later, AMD Zen) for
 KVM. UBUNTU24's AMD A8-4500M (2012) is older: on it we boot the guest with QEMU's emulated CPU instead
 (`-accel tcg -cpu Haswell-noTSX`, or `-cpu max`). The image's `qemu_options` asks for 8 CPUs (`-smp 8`); on a host
-with fewer cores QEMU warns and goes on.
+with fewer cores QEMU warns and goes on. Our `qemu-run-tcg.sh` gives the guest 4 CPUs, the Pi 5's count, since
+2026-12-13 (before: the host's count). Screens that show each CPU, such as the power panel's load bars, then look the
+same on both, and a test recorded on the guest replays on the Pi (David). `QEMU_SMP` overrides it.
 
 **How we boot it on UBUNTU24:** `~/opticnerve-work/qemu-run-tcg.sh` (a copy of `host/qemu/qemu-run-tcg.sh`), the same QEMU arguments as `runimage` except
 `-accel tcg,thread=multi -cpu Haswell-noTSX -smp 4`, with the serial console on a socket

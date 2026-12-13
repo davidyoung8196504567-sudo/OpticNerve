@@ -2,8 +2,9 @@
 # Boot the QNX QEMU quickstart guest with an emulated CPU (TCG), on a Linux host without usable KVM: UBUNTU24, whose
 # processor is too old for this image under KVM (docs/QEMU_BRINGUP.md, step 7). QEMU_ACCEL=kvm boots it under KVM
 # instead (-accel kvm -cpu host), for VMUbuntu24 since VMware passes AMD-V through to it (2026-11-27). The same
-# arguments as mkqnximage's runimage script, except the accelerator, the CPU and the CPU count (QEMU_SMP, default:
-# the host's) and the display. By default the guest gets a plain VGA card and no virtio GPU, so Screen runs on the
+# arguments as mkqnximage's runimage script, except the accelerator, the CPU and the CPU count (QEMU_SMP, default 4:
+# the Pi 5's, so that screens which show each CPU, like the power panel's load bars, look the same on both and a test
+# recorded on the guest replays on the Pi; David, 2026-12-13. It was the host's count before) and the display. By default the guest gets a plain VGA card and no virtio GPU, so Screen runs on the
 # 1920 x 1080 virtual display (guest_screen.sh, docs/QEMU_BRINGUP.md step 8), which tests and recordings use.
 # QEMU_GL=1 gives it the image's OpenGL Screen (virgl) instead, for the GL apps only: a virtio GPU with OpenGL at the
 # Pi 5's 1920 x 1080; it also needs the guest CPU's physical address size at 36 bits (64 GiB, ample for the guest's
@@ -37,7 +38,7 @@ if [ "$QEMU_GL" = 1 ]; then G="-vga none -device virtio-vga-gl,xres=1920,yres=10
     [ "${QEMU_FULLSCREEN:-1}" = 0 ] || G="$G -full-screen"
     export LIBGL_ALWAYS_SOFTWARE=${LIBGL_ALWAYS_SOFTWARE:-1}
 else G="-vga std -display sdl"; fi
-exec ${QEMU_BIN:-qemu-system-x86_64} $A,phys-bits=36 -smp ${QEMU_SMP:-$(nproc)} -m 4G \
+exec ${QEMU_BIN:-qemu-system-x86_64} $A,phys-bits=36 -smp ${QEMU_SMP:-4} -m 4G \
     -drive file=output/disk-qemu.vmdk,if=ide,id=drv0 \
     -netdev bridge,br=virbr0,id=net0 -device virtio-net-pci,netdev=net0,mac=52:54:00:cf:bf:ed \
     -pidfile output/qemu.pid -kernel output/ifs.bin \
