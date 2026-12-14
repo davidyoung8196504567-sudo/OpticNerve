@@ -8,6 +8,7 @@ Sets the Raspberry Pi 5's ARM clock under QNX 8.0 among a table of levels, and s
 | `dvfsmgr.sh` | the Pi (root) | `start`, `stop`, `restore`, `status`. Its guardian sets 1500 MHz and reads it back after any end of the manager, and kills a manager whose heartbeat stops for over 25 s; `stop` kills a manager that does not end in 10 s. A SIGTERM to the guardian, such as a shutdown's, ends the manager the same way, restores with at most three tries and ends the guardian, so that a reboot is not held up. Nothing starts the manager again but `start`, which is refused while a manager, a guardian or a restore (`dvfsmgr-rpi5 -r`) runs. |
 | `dvfs_hold` | the Pi | A client: `-read [ext]`, `-status`, `-level N`, `-min N`, and `-serve` (line commands for the host panel). |
 | `power_panel` | the Pi (Screen) | The power panel, full screen, for the monitor or a VNC viewer: clock (set and measured), core voltage, temperature, fan (read from `/dev/fan` by the panel itself), mode, throttle word, CPU load and a two-minute graph; a button for Auto and one for each level. A level set here is held by the panel and ends when it closes (the X in the title bar). |
+| `race_panel` | the Pi (Screen) | A CPU race for the demo, full screen: a click on Start draws a Mandelbrot image on every CPU, with a timer, and shows DONE and the time taken. The work is fixed (`-iter N`), so the time follows the clock, which it shows from `/dev/dvfs_ext`. Not installed by `dvfs install`. |
 
 ## Behaviour
 
@@ -92,3 +93,15 @@ sudo sh /data/opticnerve/dvfs/bin/dvfsmgr.sh stop
 The panel: `/data/opticnerve/dvfs/bin/power_panel [SECS]` as `qnxuser`, with the manager running.
 
 Setting a level from the panel needs a target user in the `mbox` group (as `qnxuser` is on the quick-start image).
+
+The race of the [demo video](https://youtu.be/C6jv_7u0UQQ), 1500 MHz against 2400 MHz: copy
+`build/aarch64le/race_panel` to `qnxuser`'s home on the Pi and start it there over SSH, with the manager running:
+
+```sh
+./race_panel -iter 27000             # on our Pi 5 a race takes about 9.8 s at 1500 MHz and about 6.1 s at 2400 MHz
+```
+
+Hold a level first, from the host's power panel (`host/dvfs_panel/dvfs_panel.py`) or with `dvfs_hold -level N` in
+another SSH session: in Auto the manager goes to the highest level by itself as soon as the race loads the CPUs.
+Then click Start in a viewer, or run `host/ide-tests/RaceTest.sikuli`
+([host/ide-tests/README.md](../host/ide-tests/README.md)), which clicks Start, waits for DONE and prints the time.

@@ -3,6 +3,19 @@
 Tests written in the OculiX IDE, one `.sikuli` folder each (the script and its captured images). They drive the Pi's
 screen through the OpticNerve agent on port 5901. `host/demo/DemoTest.sikuli` is a finished example.
 
+## The tests in this folder
+
+| Test | What it does | Needs |
+|---|---|---|
+| `Template.sikuli` | The start of a new test (see "Write a test") | |
+| `PowerBoost.sikuli` | Opens the Power Panel from its launcher tile, clicks 2400 MHz, waits for the clock's readout and "Fixed", clicks Auto, waits for 1500 MHz, closes the panel and waits for the launcher. Prints one PASS line | The launcher panel on the screen and the DVFS manager running |
+| `RaceTest.sikuli` | Clicks Start on the race panel, waits for DONE and prints the time taken | `race_panel` running on the target ([dvfs/README.md](../../dvfs/README.md)) |
+
+PowerBoost and RaceTest are the tests of the [demo video](https://youtu.be/C6jv_7u0UQQ). PowerBoost is kept as it
+was written in the IDE on camera, against the QEMU target, and it ran unchanged on the Pi 5. So these two click with
+OculiX's own `vnc.click(...)` (the pointer jumps to its target) and not with the template's hand, read `ON_HOST` and
+`ON_VNC_PASSWORD` from the environment only, and use port 5901. A new test starts from the template.
+
 ## Start the IDE
 
 Set `ON_HOST` (the Pi's address) and `ON_VNC_PASSWORD` (the agent's VNC password), and `ON_VNC_PORT` if it isn't
@@ -72,3 +85,13 @@ java -cp oculixide-5.0.0-complete-win.jar org.sikuli.ide.Sikulix -r host/ide-tes
 Close the IDE first. On Linux (UBUNTU24, OculiX 870a7ff4 QTB-1 build) a run beside the open IDE crashes one or both
 within seconds, in OculiX's hotkey listener (`jxgrabkey.JXGrabKey.listen`, SIGSEGV), and the IDE's unsaved scripts
 are lost. On a Linux tester, `host/poc/run-test.sh` checks this and says PASS or FAIL.
+
+The demo video's watched run is RaceTest under `host/demo/run_watched.sh`, which needs the watcher on the target (the
+codelab's step "Going further: a Claude session that watches your tests"), from the repository root:
+
+```
+bash host/demo/run_watched.sh race-watch -- java -cp oculixide-5.0.0-complete-win.jar org.sikuli.ide.Sikulix -r host/ide-tests/RaceTest.sikuli
+```
+
+In the video the race is crashed on purpose a few seconds after Start, from another shell (`ssh qnxuser@<Pi address>
+'slay -s SIGSEGV race_panel'`): the watcher records the core dump and the run stops with the screen saved.

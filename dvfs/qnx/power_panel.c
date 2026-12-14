@@ -411,14 +411,19 @@ static void graph(void)
 	int lo, hi, w = PLOT_X1 - PLOT_X0;
 	clock_scale(&lo, &hi);
 	const int s_lo[NSERIES] = { lo, 30000, 700, 0 }, s_hi[NSERIES] = { hi, 80000, 1000, 100 };
+	/* A short run of unknown samples (the manager reports the clock unknown until its next sample after a change,
+	 * up to 1 s) is bridged by a straight line, so a change draws as a slope; a longer one stays a gap. */
+	enum { BRIDGE = 3 };
 	for (int s = 0; s < NSERIES; s++) {
-		int prev = -1, prev_x = 0;
+		int prev = -1, prev_x = 0, unknown = 0;
 		for (int i = 0; i < nhist; i++) {
 			int v = hist[s][i];
 			if (v < 0) {
-				prev = -1;
+				if (++unknown > BRIDGE)
+					prev = -1;
 				continue;
 			}
+			unknown = 0;
 			int px = PLOT_X0 + (HIST - nhist + i) * w / (HIST - 1);
 			int py = map(v, s_lo[s], s_hi[s], PLOT_Y0, PLOT_Y1);
 			if (prev >= 0)

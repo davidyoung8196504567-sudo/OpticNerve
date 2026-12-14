@@ -11,9 +11,10 @@
 > Hackathon entry: <https://devpost.com/software/opticnerve>. The page becomes public once we submit the finished
 > project; until then the link leads to a Devpost login page.
 
-[![OpticNerve demo video](https://img.youtube.com/vi/0gq-p9oGIgE/maxresdefault.jpg)](https://www.youtube.com/watch?v=0gq-p9oGIgE)
+[![OpticNerve demo video](https://img.youtube.com/vi/C6jv_7u0UQQ/maxresdefault.jpg)](https://youtu.be/C6jv_7u0UQQ)
 
-*An early demo; a better one is on the way.*
+*The demo, in three minutes: a test written in the OculiX IDE against QEMU and replayed on the Pi 5, three desktops on
+one Pi, the Pi's clock at 1500 and at 2400 MHz, and a watched test run.*
 
 **Step by step:** the codelab [Test a QNX 8.0 Screen from Your Laptop with OpticNerve and
 OculiX](docs/codelab/opticnerve-oculix-qnx.md) takes you from a fresh Raspberry Pi 5 to your first OculiX test, and
@@ -105,7 +106,7 @@ what it cannot learn from pixels alone.
    runs on the QEMU target, where DemoTest passes as on the Pi ([QEMU bring-up](docs/QEMU_BRINGUP.md), step 10).
 
 4. Run the core tests on the target (they need no display): copy `agent/build/aarch64le/core_test` to the Pi and run
-   it. It prints one line per failed check and a total (`45 checks, 0 failed`). A build of the core tests for a
+   it. It prints one line per failed check and a total (`345 checks, 0 failed`). A build of the core tests for a
    desktop host is planned; it is not there yet.
 
 ## Run
@@ -192,7 +193,10 @@ Every request has a time limit: an agent that does not answer makes a command pr
 
 ## The demo
 
-Video: [OpticNerve demo on YouTube](https://www.youtube.com/watch?v=0gq-p9oGIgE) (no sound); the same recording is
+Video: [OpticNerve on YouTube](https://youtu.be/C6jv_7u0UQQ) (2026-12-14). Its two tests are
+`host/ide-tests/PowerBoost.sikuli` and `host/ide-tests/RaceTest.sikuli` ([how to run them](host/ide-tests/README.md),
+with the watched run); the race is `dvfs/qnx/race_panel.c` ([dvfs/README.md](dvfs/README.md)). An earlier take, the
+demo panel test alone, is [on YouTube](https://www.youtube.com/watch?v=0gq-p9oGIgE) (no sound); the same recording is
 in [`demo-recording/`](demo-recording/).
 
 `agent/demo/demo_panel.c` is a small instrument panel for the target (three buttons, a counter, a lamp, a text line;
@@ -232,8 +236,10 @@ keys come 60 to 180 ms apart (`host/tools/hand.py`, and the same model in each J
 pointer: it jumps straight to each target and clicks without the rest, and glides only with `-hand`, `-slow` or the
 setting `ON_HAND=1` (also `DemoTest.sikuli`, the IDE version) (David,
 2026-11-27: the gliding pointer helped find the lag that the pointer trails caused, which is no longer needed); its
-keys keep their pace. The one exception is
-`host/spikes/oculix_input/OculixInputProbe.java`, a probe of OculiX's own input calls. `-slow` adds a pause after each caption, for recording; `-brief` prints only the PASS and FAIL lines.
+keys keep their pace. The exceptions are
+`host/spikes/oculix_input/OculixInputProbe.java`, a probe of OculiX's own input calls, and the demo video's two IDE
+tests, `host/ide-tests/PowerBoost.sikuli` and `RaceTest.sikuli`, kept as they were written in the IDE (OculiX's own
+`click`). `-slow` adds a pause after each caption, for recording; `-brief` prints only the PASS and FAIL lines.
 
 `host/demo/DemoTest.sikuli` is the same test as an OculiX IDE script, checked only by pictures and OCR as a test made
 in the IDE is. Open it in the OculiX 4.0.0 IDE, started with the TigerVNC jar first (`java -cp

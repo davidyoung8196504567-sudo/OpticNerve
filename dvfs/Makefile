@@ -12,7 +12,7 @@ ARCH ?= aarch64le
 CFLAGS = -std=gnu11 -Wall -Wextra -Werror -O2 -Icore
 CORE = core/dvfs_core.c core/dvfs_core.h
 
-all: $(foreach a,$(ARCH),build/$(a)/dvfsmgr-rpi5 build/$(a)/dvfs_hold build/$(a)/dvfs_core_test build/$(a)/power_panel)
+all: $(foreach a,$(ARCH),build/$(a)/dvfsmgr-rpi5 build/$(a)/dvfs_hold build/$(a)/dvfs_core_test build/$(a)/power_panel build/$(a)/race_panel)
 
 build/%/dvfsmgr-rpi5: qnx/dvfsmgr.c $(CORE)
 	mkdir -p $(dir $@)
@@ -29,6 +29,10 @@ build/%/dvfs_core_test: tests/core_test.c $(CORE)
 build/%/power_panel: qnx/power_panel.c ../agent/demo/panel_draw.h ../agent/demo/panel_font_roboto.h
 	mkdir -p $(dir $@)
 	$(QCC) -Vgcc_nto$* $(CFLAGS) -I../agent/demo -o $@ qnx/power_panel.c -lscreen -lsocket -lm
+
+build/%/race_panel: qnx/race_panel.c ../agent/demo/panel_draw.h ../agent/demo/panel_font_roboto.h
+	mkdir -p $(dir $@)
+	$(QCC) -Vgcc_nto$* $(CFLAGS) -I../agent/demo -o $@ qnx/race_panel.c -lscreen -lm
 
 fake: build/$(ARCH)/fake/dvfsmgr-rpi5 build/$(ARCH)/fake/vcmailbox
 
