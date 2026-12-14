@@ -11,7 +11,7 @@
 > Hackathon entry: <https://devpost.com/software/opticnerve>. The page becomes public once we submit the finished
 > project; until then the link leads to a Devpost login page.
 
-[![OpticNerve demo video](https://img.youtube.com/vi/C6jv_7u0UQQ/maxresdefault.jpg)](https://youtu.be/C6jv_7u0UQQ)
+[![OpticNerve demo video](https://img.youtube.com/vi/HK4IZsvbVto/maxresdefault.jpg)](https://youtu.be/HK4IZsvbVto)
 
 *The demo, in three minutes: a test written in the OculiX IDE against QEMU and replayed on the Pi 5, three desktops on
 one Pi, the Pi's clock at 1500 and at 2400 MHz, and a watched test run.*
@@ -193,7 +193,7 @@ Every request has a time limit: an agent that does not answer makes a command pr
 
 ## The demo
 
-Video: [OpticNerve on YouTube](https://youtu.be/C6jv_7u0UQQ) (2026-12-14). Its two tests are
+Video: [OpticNerve on YouTube](https://youtu.be/HK4IZsvbVto) (2026-12-14). Its two tests are
 `host/ide-tests/PowerBoost.sikuli` and `host/ide-tests/RaceTest.sikuli` ([how to run them](host/ide-tests/README.md),
 with the watched run); the race is `dvfs/qnx/race_panel.c` ([dvfs/README.md](dvfs/README.md)). An earlier take, the
 demo panel test alone, is [on YouTube](https://www.youtube.com/watch?v=0gq-p9oGIgE) (no sound); the same recording is

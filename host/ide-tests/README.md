@@ -11,7 +11,7 @@ screen through the OpticNerve agent on port 5901. `host/demo/DemoTest.sikuli` is
 | `PowerBoost.sikuli` | Opens the Power Panel from its launcher tile, clicks 2400 MHz, waits for the clock's readout and "Fixed", clicks Auto, waits for 1500 MHz, closes the panel and waits for the launcher. Prints one PASS line | The launcher panel on the screen and the DVFS manager running |
 | `RaceTest.sikuli` | Clicks Start on the race panel, waits for DONE and prints the time taken | `race_panel` running on the target ([dvfs/README.md](../../dvfs/README.md)) |
 
-PowerBoost and RaceTest are the tests of the [demo video](https://youtu.be/C6jv_7u0UQQ). PowerBoost is kept as it
+PowerBoost and RaceTest are the tests of the [demo video](https://youtu.be/HK4IZsvbVto). PowerBoost is kept as it
 was written in the IDE on camera, against the QEMU target, and it ran unchanged on the Pi 5. So these two click with
 OculiX's own `vnc.click(...)` (the pointer jumps to its target) and not with the template's hand, read `ON_HOST` and
 `ON_VNC_PASSWORD` from the environment only, and use port 5901. A new test starts from the template.

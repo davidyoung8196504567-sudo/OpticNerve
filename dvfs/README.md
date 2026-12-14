@@ -94,11 +94,11 @@ The panel: `/data/opticnerve/dvfs/bin/power_panel [SECS]` as `qnxuser`, with the
 
 Setting a level from the panel needs a target user in the `mbox` group (as `qnxuser` is on the quick-start image).
 
-The race of the [demo video](https://youtu.be/C6jv_7u0UQQ), 1500 MHz against 2400 MHz: copy
+The race of the [demo video](https://youtu.be/HK4IZsvbVto), 1500 MHz against 2400 MHz: copy
 `build/aarch64le/race_panel` to `qnxuser`'s home on the Pi and start it there over SSH, with the manager running:
 
 ```sh
-./race_panel -iter 27000             # on our Pi 5 a race takes about 9.8 s at 1500 MHz and about 6.1 s at 2400 MHz
+./race_panel -iter 27000             # on our Pi 5 a race takes about 9.8 s at 1500 MHz and about 6.2 s at 2400 MHz
 ```
 
 Hold a level first, from the host's power panel (`host/dvfs_panel/dvfs_panel.py`) or with `dvfs_hold -level N` in
