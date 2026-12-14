@@ -98,8 +98,12 @@ The race of the [demo video](https://youtu.be/HK4IZsvbVto), 1500 MHz against 240
 `build/aarch64le/race_panel` to `qnxuser`'s home on the Pi and start it there over SSH, with the manager running:
 
 ```sh
-./race_panel -iter 27000             # on our Pi 5 a race takes about 9.8 s at 1500 MHz and about 6.2 s at 2400 MHz
+./race_panel -iter 27000             # on our Pi 5 a race takes about 9.2 s at 1500 MHz and about 5.5 s at 2400 MHz
 ```
+
+In the video the races take about 9.8 s and 6.2 s. Its `race_panel` was built by hand with `-std=c11`, before the
+Makefile had the rule; with the Makefile's `-std=gnu11` the compiler fuses a multiply and an add into one instruction,
+and the same work takes less time.
 
 Hold a level first, from the host's power panel (`host/dvfs_panel/dvfs_panel.py`) or with `dvfs_hold -level N` in
 another SSH session: in Auto the manager goes to the highest level by itself as soon as the race loads the CPUs.
