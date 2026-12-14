@@ -16,6 +16,15 @@ was written in the IDE on camera, against the QEMU target, and it ran unchanged 
 OculiX's own `vnc.click(...)` (the pointer jumps to its target) and not with the template's hand, read `ON_HOST` and
 `ON_VNC_PASSWORD` from the environment only, and use port 5901. A new test starts from the template.
 
+The OculiX build they were written and run with is QTB-11, a development build of OculiX 5.0.0 whose jar is
+complete (the TigerVNC client is inside). It is on this repository's [releases page](https://github.com/davidyoung8196504567-sudo/OpticNerve/releases/tag/qtb-11),
+for Windows, Linux and macOS, with its checksums:
+
+```
+java -jar oculixide-5.0.0-qtb11-complete-win-sha256-876e355ae347.jar                                        # the IDE
+java -jar oculixide-5.0.0-qtb11-complete-win-sha256-876e355ae347.jar -r host/ide-tests/PowerBoost.sikuli    # one test
+```
+
 ## Start the IDE
 
 Set `ON_HOST` (the Pi's address) and `ON_VNC_PASSWORD` (the agent's VNC password), and `ON_VNC_PORT` if it isn't

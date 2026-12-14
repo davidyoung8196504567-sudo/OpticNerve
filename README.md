@@ -4,12 +4,10 @@
 
 **Gives your test tools eyes and hands on any QNX 8.0 screen.**
 
-> Status: work in progress for the QNX Global Hackathon (November to December 2026). The agent builds for QNX 8.0
-> (aarch64le and x86_64) and runs on a Raspberry Pi 5 and on a QNX 8.0 QEMU target; OculiX sees and drives their
-> screens through it.
+> Status: submitted to the QNX Global Hackathon on 2026-12-14. The agent builds for QNX 8.0 (aarch64le and x86_64)
+> and runs on a Raspberry Pi 5 and on a QNX 8.0 QEMU target; OculiX sees and drives their screens through it.
 >
-> Hackathon entry: <https://devpost.com/software/opticnerve>. The page becomes public once we submit the finished
-> project; until then the link leads to a Devpost login page.
+> Hackathon entry: <https://devpost.com/software/opticnerve>.
 
 [![OpticNerve demo video](https://img.youtube.com/vi/HK4IZsvbVto/maxresdefault.jpg)](https://youtu.be/HK4IZsvbVto)
 
@@ -195,7 +193,8 @@ Every request has a time limit: an agent that does not answer makes a command pr
 
 Video: [OpticNerve on YouTube](https://youtu.be/HK4IZsvbVto) (2026-12-14). Its two tests are
 `host/ide-tests/PowerBoost.sikuli` and `host/ide-tests/RaceTest.sikuli` ([how to run them](host/ide-tests/README.md),
-with the watched run); the race is `dvfs/qnx/race_panel.c` ([dvfs/README.md](dvfs/README.md)). An earlier take, the
+with the watched run); the race is `dvfs/qnx/race_panel.c` ([dvfs/README.md](dvfs/README.md)); the OculiX build they
+ran with, QTB-11, is on the [releases page](https://github.com/davidyoung8196504567-sudo/OpticNerve/releases/tag/qtb-11). An earlier take, the
 demo panel test alone, is [on YouTube](https://www.youtube.com/watch?v=0gq-p9oGIgE) (no sound); the same recording is
 in [`demo-recording/`](demo-recording/).
 
