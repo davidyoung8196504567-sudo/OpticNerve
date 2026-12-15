@@ -314,6 +314,9 @@ settings are in [Configuration management](docs/CONFIG_MANAGEMENT.md)). `--dry` 
   it exposes while installed, how to use it safely and how to check a target is clean: [docs/SECURITY.md](docs/SECURITY.md).
   Not addressed: QNX security policies; encryption (VNC authentication is not meant for untrusted networks). Each start
   writes a warning to the system log that the agent is installed.
+- **What it costs the target.** On the Pi 5: 0.03 % of one CPU with no viewer, under 1 % with a viewer on a still
+  screen, about 6 % during a test, about 23 % while a viewer drives the screen with a hand-like pointer; the DVFS
+  manager's timing unchanged: [docs/OVERHEAD.md](docs/OVERHEAD.md).
 - **Not included:** boot images (the agent is deployed onto the quick-start image as it is shipped).
 
 ## Future work

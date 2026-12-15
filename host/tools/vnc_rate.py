@@ -49,10 +49,20 @@ s.sendall(struct.pack(">BxH", 2, len(encodings)) + b"".join(struct.pack(">i", e)
 print(f"framebuffer {w}x{h}, encodings offered {encodings}, {secs:.0f} s")
 
 def update(incremental):
-    """Request one update and read it; return (rectangles, bytes, encodings seen)."""
+    """Request one update and read it; return (rectangles, bytes, encodings seen), or None when SECONDS ended first
+    (a server that sends nothing while the screen is still, as the agent does, leaves the request outstanding)."""
     s.sendall(struct.pack(">BBHHHH", 3, incremental, 0, 0, w, h))
     while True:
-        t = recvn(s, 1)[0]
+        if incremental:
+            s.settimeout(max(0.01, start + secs - time.time()))
+            try:
+                t = recvn(s, 1)[0]
+            except TimeoutError:
+                return None
+            finally:
+                s.settimeout(10)
+        else:
+            t = recvn(s, 1)[0]
         if t == 0: break
         if t == 2: continue
         if t == 1: _, _, k = struct.unpack(">xHH", recvn(s, 5)); recvn(s, 6 * k); continue
@@ -71,7 +81,9 @@ t0 = time.time(); r, b, e = update(0)
 print(f"first full frame: {r} rect(s), {b / 1e6:.2f} MB, {time.time() - t0:.2f} s, encodings {sorted(e)}")
 start = second = time.time(); total = cnt = rc = by = 0; seen = set()
 while time.time() - start < secs:
-    r, b, e = update(1); cnt += 1; rc += r; by += b; seen |= e; total += 1
+    u = update(1)
+    if u is None: break
+    r, b, e = u; cnt += 1; rc += r; by += b; seen |= e; total += 1
     now = time.time()
     if now - second >= 1.0:
         print(f"t={now - start:5.1f}  updates {cnt:3d}  rects {rc:4d}  {by / 1e6:6.2f} MB")
