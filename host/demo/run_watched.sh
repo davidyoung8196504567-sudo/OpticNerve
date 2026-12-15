@@ -12,7 +12,7 @@
 #     agent at ON_HOST:ON_VNC_PORT with ON_VNC_PASSWORD) and prints the incident.
 # The target's addresses and ports come from the environment or the settings file (host/tools/on_env.sh), as for
 # pi_ssh.sh; the watcher's folder, holding onrun.sh and the spool,
-# is ON_WATCH_DIR (default the fleet peer's /data/home/qnxuser/watch).
+# is ON_WATCH_DIR (default /data/home/qnxuser/watch; the watcher is host/demo/watcher/).
 # A second path besides the fleet peer's own alert messages, which depend on its session being able to send them.
 # Tell the peer before a run (RUN START / RUN END) all the same: the state file is not the notification.
 # Run from the repository root.
