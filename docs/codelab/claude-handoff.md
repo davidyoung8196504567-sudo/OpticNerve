@@ -22,6 +22,7 @@ the builds we used together:
 | Raspberry Pi 5, QNX 8.0 quick-start image 20260902 | **2.1.228** (`claude-qnx`), claude-code-qnx commit `5158d885`, Node.js v24.14.1, npm packages ws 8.23.0 and js-yaml 5.5.0 | no auto-update in the port; extracted for one version |
 | Windows 11 laptop | **2.1.302** (native install) | `DISABLE_AUTOUPDATER=1` in `~/.claude/settings.json` |
 | Ubuntu 24.04 desktop | **2.1.346** (native install) | `DISABLE_AUTOUPDATER=1` in `~/.claude/settings.json` |
+| MacBook Pro M4, macOS | **2.1.347** (native install) | `DISABLE_AUTOUPDATER=1` in `~/.claude/settings.json` |
 
 ## What you need first
 
@@ -47,8 +48,7 @@ the builds we used together:
 1. Read the current state: `claude --version`, and the `env` block of `~/.claude/settings.json` (on Windows,
    `C:\Users\<you>\.claude\settings.json`).
 2. Install the build for this laptop's system, from the table above. On Windows, the 2.1.302 we used; on Linux,
-   the 2.1.346 we used; on macOS, use 2.1.346 (we ran our Mac sessions alongside the others, but did not record a
-   pinned build for it). The native installer takes the version as an argument:
+   the 2.1.346 we used; on macOS, the 2.1.347 we used. The native installer takes the version as an argument:
 
    ```powershell
    # Windows, in PowerShell
@@ -56,8 +56,10 @@ the builds we used together:
    ```
 
    ```bash
-   # Linux or macOS
+   # Linux
    curl -fsSL https://claude.ai/install.sh | bash -s 2.1.346
+   # macOS
+   curl -fsSL https://claude.ai/install.sh | bash -s 2.1.347
    ```
 
 3. Turn off the auto-update: add `DISABLE_AUTOUPDATER` to the `env` block of `~/.claude/settings.json`, keeping
