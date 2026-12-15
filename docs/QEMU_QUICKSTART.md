@@ -90,6 +90,15 @@ Any VNC viewer on `<guest>:5901` shows the same screen. From here the
 [codelab](codelab/opticnerve-oculix-qnx.md) applies as written, with the guest's address for the Pi's: its sections
 "See the screen", "Run your first OculiX test", "Record a test in the OculiX IDE" and "Write a check of your own".
 
+**Checked on `tester`, 2026-12-15:** the guest under KVM with the image's OpenGL Screen on the GPU, DemoTest run on
+the host as above (OpenJDK 17, the QTB-11 Linux jar): all 6 checks passed in 10.4 s, both counts 0 pixels different
+from the Pi's reference pictures.
+
+**Run the tests where they can reach the guest's SSH.** Between steps DemoTest asks the agent, over SSH, to wait until
+the screen has settled. From another machine through tester's VNC-only relay (QEMU_BRINGUP.md, step 9) it falls back
+to a fixed pause, and there its last check failed in 2 runs of 2 (the panel's reset reached the screen after the check
+looked), with the other 5 passing.
+
 **Known on this target:** the network robustness test's check RB03 (the slowest full frame beside a stalled client,
 under 2.0 s) failed 3 runs of 4 here, at 2.0 to 2.3 s, with every other check passing; it passes on the Pi.
 
