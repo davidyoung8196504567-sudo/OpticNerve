@@ -195,8 +195,7 @@ Video: [OpticNerve on YouTube](https://youtu.be/HK4IZsvbVto) (2026-12-14). Its t
 `host/ide-tests/PowerBoost.sikuli` and `host/ide-tests/RaceTest.sikuli` ([how to run them](host/ide-tests/README.md),
 with the watched run); the race is `dvfs/qnx/race_panel.c` ([dvfs/README.md](dvfs/README.md)); the OculiX build they
 ran with, QTB-11, is on the [releases page](https://github.com/davidyoung8196504567-sudo/OpticNerve/releases/tag/qtb-11). An earlier take, the
-demo panel test alone, is [on YouTube](https://www.youtube.com/watch?v=0gq-p9oGIgE) (no sound); the same recording is
-in [`demo-recording/`](demo-recording/).
+demo panel test alone (no sound), is in [`demo-recording/`](demo-recording/).
 
 `agent/demo/demo_panel.c` is a small instrument panel for the target (three buttons, a counter, a lamp, a text line;
 the X at the top right of its title bar closes it), and `host/demo/DemoTest.java` is the OculiX test that drives it

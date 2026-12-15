@@ -43,7 +43,11 @@ the builds we used together:
 - **Check each step's result** against the values in this file. If a value differs, stop and tell the user; do not
   improvise a fix.
 
-## Part A: pin Claude Code on the laptop
+## Part A: pin Claude Code on the laptop (optional)
+
+The codelab does not need Claude Code on the laptop. Do Part A only if the user wants the laptop's Claude Code to
+match ours, for example to follow the Pi's session from it with Remote Control; ask them first, and tell them how to
+undo it (below). Part B does not depend on it.
 
 1. Read the current state: `claude --version`, and the `env` block of `~/.claude/settings.json` (on Windows,
    `C:\Users\<you>\.claude\settings.json`).
@@ -78,6 +82,11 @@ the builds we used together:
 4. Check: `claude --version` prints the pinned build (for example `2.1.302 (Claude Code)`), and `claude doctor`
    reports auto-updates as disabled by `DISABLE_AUTOUPDATER`. The running session is still the build it started
    with; tell the user to restart Claude Code so the next session runs the pinned build.
+
+**To undo Part A:** remove `DISABLE_AUTOUPDATER` from the `env` block of `~/.claude/settings.json`, then run
+`claude update` (or the native installer with no version: `curl -fsSL https://claude.ai/install.sh | bash`, or
+`irm https://claude.ai/install.ps1 | iex` in PowerShell). Claude Code is then on the latest release and updates
+itself again.
 
 ## Part B: Claude Code on the Pi (QNX 8.0)
 
