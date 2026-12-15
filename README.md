@@ -35,7 +35,7 @@ what it cannot learn from pixels alone.
 ```
   host (Windows / macOS / Linux)                     target (QNX 8.0: Raspberry Pi 5, or QEMU)
  +------------------------------+                   +---------------------------------------+
- |  OculiX 4.x test scripts     |   VNC (RFB 3.8)   |  opticnerve serve (our agent)         |
+ |  OculiX test scripts         |   VNC (RFB 3.8)   |  opticnerve serve (our agent)         |
  |  image match, OCR, asserts   | <---------------> |   - reads the display (Screen API)    |
  +------------------------------+   port 5901       |   - injects pointer and keys (Screen) |
  |  helpers over SSH            | ----------------> |   - /dev/opticnerve: status, wait for |
@@ -55,6 +55,15 @@ what it cannot learn from pixels alone.
   passes its moves on itself, so the arrow follows that mouse too (`opticnerve mouse on|off`).
 - **Frames only on change.** The agent tracks, for each client and each 64x64 tile, what the client has not been
   sent yet, so a test can rely on a frame being current, and can ask (`opticnerve current`).
+- **Beside the image's own VNC server.** The quick-start image's `vncserv` keeps running on port 5900, as the image
+  starts it; OpticNerve never stops or changes it. The agent serves tests on port 5901 and adds what a test needs:
+  exact 32-bit frames, `wait` and `current`, input that a viewer and a test can take turns at, a key table of our
+  own, and `/dev/opticnerve`.
+
+Two more parts come with it. A **DVFS manager** for the Pi 5 (`dvfs/`) lets its clock go from 1500 up to 2400 MHz
+and shows it on a power panel, with a CPU race to compare the two ([dvfs/README.md](dvfs/README.md)). An
+**on-target watcher** (`host/demo/watcher/`), written by Claude Code running on the Pi, follows the system log, the
+processes and the core dumps during a test run, and `host/demo/run_watched.sh` stops the run when it reports one.
 
 ## Layout
 
@@ -64,6 +73,11 @@ what it cannot learn from pixels alone.
 | `agent/qnx/` | The QNX driver: dispatch loop, sockets, Screen capture and injection, `/dev/opticnerve`, and the subcommands |
 | `agent/tests/` | Tests of the core (`core_test`) |
 | `agent/spikes/` | Small test programs used to settle design questions on the target (input injection, window placement) |
+| `agent/demo/` | The demo panel and the launcher panel, Screen applications for the target |
+| `dvfs/` | The Pi 5's DVFS manager, its client `dvfs_hold`, the power panel and the CPU race ([README](dvfs/README.md)); `host/dvfs_panel/` is the host's power panel |
+| `host/demo/` | The OculiX tests in Java (`DemoTest`, `ObstacleCourse`, ...), `run_watched.sh` and the on-target watcher (`watcher/`) |
+| `host/ide-tests/` | The OculiX IDE tests of the demo video, and the template for new ones ([README](host/ide-tests/README.md)) |
+| `docs/codelab/` | The codelab, master copy ([open it](docs/codelab/opticnerve-oculix-qnx.md)), and the Claude Code handoff file |
 | `host/tools/` | Deploy script, a VNC snapshot tool and a VNC input tool (Python) |
 | `host/poc/` | The PoC demo's commands on a Linux tester, with desktop shortcuts: the OculiX IDE, its VNC viewer, SSH to the Pi, the demo panel, a test run without the IDE, and installing the agent on the target ([list](host/poc/README.md)) |
 | `host/qemu/` | The QEMU target: launch script, a 1920 x 1080 virtual display for Screen, and a tunnel to reach the guest ([bring-up](docs/QEMU_BRINGUP.md)) |
@@ -80,7 +94,7 @@ what it cannot learn from pixels alone.
 | The target | Raspberry Pi 5 with the QNX 8.0 quick-start image (package `quickstart.rpi5` 0.5.0.00050, image 20260902), on the network, with its `qnxuser` login | Pi 5, image as shipped |
 | Or a QEMU target | The QNX 8.0 QEMU quick-start image (package `quickstart.qemu` 0.5.0.00050) on an Ubuntu 24.04 host with QEMU; see [QEMU bring-up](docs/QEMU_BRINGUP.md) | QEMU 8.2.2 on Ubuntu 24.04, emulated CPU |
 | Host tools | Python 3 with `cryptography` and `Pillow`; `ssh`, `scp` and `bash` | Python 3.14 on Windows (Git Bash) |
-| OculiX | OculiX 4.0.0 (`oculixapi-4.0.0-<os>.jar`) and Java 17 or newer; for VNC, `tigervnc-java-oculix` 2.0.4 first on the classpath (configuration ON-VNC-1, below). Development builds of OculiX 5.0.0 (not released) carry the TigerVNC client inside: their complete jar alone on the classpath | Temurin 25.0.4+7 |
+| OculiX | [QTB-11](https://github.com/davidyoung8196504567-sudo/OpticNerve/releases/tag/qtb-11), the development build of OculiX 5.0.0 the demo and the codelab use: one complete jar per system (API or IDE) with the TigerVNC client inside, alone on the classpath; Java 17 or newer. The OculiX 4.0.0 release works too, with `tigervnc-java-oculix` 2.0.4 first on the classpath (configuration ON-VNC-1, below) | Temurin 25.0.4+7 |
 
 ## Build
 
@@ -105,8 +119,13 @@ what it cannot learn from pixels alone.
    runs on the QEMU target, where DemoTest passes as on the Pi ([QEMU bring-up](docs/QEMU_BRINGUP.md), step 10).
 
 4. Run the core tests on the target (they need no display): copy `agent/build/aarch64le/core_test` to the Pi and run
-   it. It prints one line per failed check and a total (`345 checks, 0 failed`). A build of the core tests for a
-   desktop host is planned; it is not there yet.
+   it. It prints one line per failed check and a total (`345 checks, 0 failed`). The core has no QNX header, so the
+   same tests also build and run on a desktop with any C11 compiler (checked with `cc` on macOS), from the
+   repository root:
+
+   ```
+   cc -std=c11 -Wall -Wextra -O2 -Iagent/core -o core_test agent/tests/core_test.c agent/core/*.c && ./core_test
+   ```
 
 ## Run
 
@@ -151,8 +170,8 @@ python host/tools/vnc_snapshot.py - - frame.png      # the agent and password fr
 
 **Drive it from OculiX** (configuration ON-VNC-1):
 
-- classpath: `tigervnc-java-oculix-2.0.4.jar` first, then `oculixapi-4.0.0-<os>.jar`; with a development build of
-  OculiX 5.0.0 (not released), its complete jar alone, no TigerVNC jar in front;
+- classpath: the QTB-11 API jar alone (`oculixapi-5.0.0-qtb11-complete-win-sha256-caa96c50f68b.jar`, or `-lux`, `-mac`); with the OculiX 4.0.0 release,
+  `tigervnc-java-oculix-2.0.4.jar` first, then `oculixapi-4.0.0-<os>.jar`;
 - before the first connection, limit the security types: `SecurityClient.secTypes.setParam("VncAuth,None")`;
 - connect with `VNCScreen.start(host, 5901, password, 10, 1000)`;
 - send Enter as `type("\r")`, and use the `Mouse.*` constants for buttons.
@@ -161,8 +180,8 @@ python host/tools/vnc_snapshot.py - - frame.png      # the agent and password fr
 complete examples:
 
 ```
-java -cp "tigervnc-java-oculix-2.0.4.jar;oculixapi-4.0.0-windows.jar" host/spikes/probe/ReadOnlyProbe.java <Pi address> "$ON_VNC_PASSWORD" out 5901
-java -cp oculixapi-5.0.0-complete-win.jar host/spikes/probe/ReadOnlyProbe.java <Pi address> "$ON_VNC_PASSWORD" out 5901   # 5.0.0 development build
+java -cp oculixapi-5.0.0-qtb11-complete-win-sha256-caa96c50f68b.jar host/spikes/probe/ReadOnlyProbe.java <Pi address> "$ON_VNC_PASSWORD" out 5901
+java -cp "tigervnc-java-oculix-2.0.4.jar;oculixapi-4.0.0-windows.jar" host/spikes/probe/ReadOnlyProbe.java <Pi address> "$ON_VNC_PASSWORD" out 5901   # OculiX 4.0.0
 ```
 
 (`:` instead of `;` between the jars on Linux and macOS.)
@@ -204,8 +223,8 @@ the X at the top right of its title bar closes it), and `host/demo/DemoTest.java
 through the agent:
 
 ```
-java -cp "tigervnc-java-oculix-2.0.4.jar;oculixapi-4.0.0-windows.jar" host/demo/DemoTest.java <Pi address> "$ON_VNC_PASSWORD" demo-out [-slow] [-fail] [-brief] [-repeat=N] [-cols=N]
-java -cp oculixapi-5.0.0-complete-win.jar host/demo/DemoTest.java <Pi address> "$ON_VNC_PASSWORD" demo-out   # 5.0.0 development build, same options
+java -cp oculixapi-5.0.0-qtb11-complete-win-sha256-caa96c50f68b.jar host/demo/DemoTest.java <Pi address> "$ON_VNC_PASSWORD" demo-out [-slow] [-fail] [-brief] [-repeat=N] [-cols=N]
+java -cp "tigervnc-java-oculix-2.0.4.jar;oculixapi-4.0.0-windows.jar" host/demo/DemoTest.java <Pi address> "$ON_VNC_PASSWORD" demo-out   # OculiX 4.0.0, same options
 ```
 
 `agent/demo/launch_panel.c` is the launcher panel: a full-screen panel whose title bar names the VNC server serving
@@ -213,10 +232,11 @@ the screen (the OpticNerve agent's version, the target's address, port and viewe
 Apps": Developer Desktop, Terminal, Readme, Gears and Maze from the quick-start image's launcher configuration (its
 GTK4 Demo is left out: it and GTK4 Widget Factory are on the Developer Desktop). "OpticNerve Apps": Demo Panel, our
 demo panel (`/data/home/qnxuser/demo_panel`, without its pointer marker and with no time limit; each click starts
-another), Demo Panel 2 (`/data/opticnerve/dpanel/dpanel.sh`), Power Panel, our power panel
-(`dvfs/qnx/power_panel.c`, from `/data/opticnerve/dvfs/bin`), Power Panel 2 (`/data/opticnerve/sbpanel/sbpanel.sh`)
-and More Power (`/data/opticnerve/morepower/morepower.sh`),
-each as the user qnxuser and shown when it is installed (the power panels also need the DVFS manager). Our tiles'
+another), Power Panel, our power panel (`dvfs/qnx/power_panel.c`, from `/data/opticnerve/dvfs/bin`), and three
+tiles for apps that are not in this repository, shown only when such an app is installed at its path (Demo Panel 2,
+`/data/opticnerve/dpanel/dpanel.sh`; Power Panel 2, `/data/opticnerve/sbpanel/sbpanel.sh`; More Power,
+`/data/opticnerve/morepower/morepower.sh`). Each runs as the user qnxuser (the power panels also need the DVFS
+manager). Our tiles'
 icons are blue: the OpticNerve mark, the logo's eye and circuit traces, which also stands in the panel's title bar, and
 a bolt and a car, all installed with the panel in `/data/opticnerve/share/`. A click on a tile, from a viewer or a test, starts that app, as often as needed; Alt+Tab switches between
 the apps and the panel, and Alt+Tab+Del with Tab held closes the app selected. A viewer on a laptop keeps Alt+Tab for
@@ -242,9 +262,9 @@ tests, `host/ide-tests/PowerBoost.sikuli` and `RaceTest.sikuli`, kept as they we
 `click`). `-slow` adds a pause after each caption, for recording; `-brief` prints only the PASS and FAIL lines.
 
 `host/demo/DemoTest.sikuli` is the same test as an OculiX IDE script, checked only by pictures and OCR as a test made
-in the IDE is. Open it in the OculiX 4.0.0 IDE, started with the TigerVNC jar first (`java -cp
-"tigervnc-java-oculix-2.0.4.jar;oculixide-4.0.0-windows.jar" org.sikuli.ide.Sikulix`), or in a development build of
-the 5.0.0 IDE, its complete jar alone (`java -cp oculixide-5.0.0-complete-win.jar org.sikuli.ide.Sikulix`), with `ON_HOST` and
+in the IDE is. Open it in the QTB-11 IDE, its complete jar alone (`java -jar oculixide-5.0.0-qtb11-complete-win-sha256-876e355ae347.jar`), or in the
+OculiX 4.0.0 IDE started with the TigerVNC jar first (`java -cp
+"tigervnc-java-oculix-2.0.4.jar;oculixide-4.0.0-windows.jar" org.sikuli.ide.Sikulix`), with `ON_HOST` and
 `ON_VNC_PASSWORD` set; or set `ON_LOCAL_SCREEN=N` to run it on monitor N, where a VNC viewer shows the Pi full screen
 at 100 % (checked with TigerVNC 1.16.2's viewer, 2026-11-19).
 
@@ -331,7 +351,10 @@ ever bundled; using it from a test is the simpler path.
 ### Regression suites for the quick-start image
 
 Sanity tests that could run after every fresh install of the QNX 8.0 quick-start image, driven by OculiX through the
-agent with the mouse and keyboard only:
+agent with the mouse and keyboard only. Two exist already: the GTK Demo menu crawl's first version
+(`host/demo/GtkDemoTest.java`) and the Widget Factory Obstacle Course (`host/demo/ObstacleCourse.java`: 107 checks
+on its three pages, 85 controls operated, 13 disabled ones refused, 9 with no response as expected, 0 failed, in
+about 5 minutes). The rest are to come:
 
 | Suite | What it checks |
 |---|---|
@@ -339,7 +362,7 @@ agent with the mouse and keyboard only:
 | GTK Demo run | runs each demo from the sidebar, checks that its window opens and shows what the demo is about, and closes it. |
 | Developer Desktop menu crawl | every item of the Xfce Applications menu and its submenus (Settings, Accessories, Development, Graphics, Internet, System) is present and can be opened. |
 | Developer Desktop application run | starts each application from the menu, checks that its window opens, and closes it with the window's own close button. |
-| Widget Factory Obstacle Course | GTK 4's Widget Factory has three pages with about 185 controls of every kind: entries, toggles, check and radio buttons, switches, sliders, spin buttons, drop-downs, notebooks, a calendar, menus, dialogs, panes, trees and a colour chooser. The course operates every control and checks its new state, timing each one. The score (controls cleared, failed, skipped; time per page) could serve as a benchmark for GUI test tools on embedded targets. |
+| Widget Factory Obstacle Course, the rest | GTK 4's Widget Factory has three pages with about 185 controls of every kind: entries, toggles, check and radio buttons, switches, sliders, spin buttons, drop-downs, notebooks, a calendar, menus, dialogs, panes, trees and a colour chooser. The course operates every control and checks its new state, timing each one. The score (controls cleared, failed, skipped; time per page) could serve as a benchmark for GUI test tools on embedded targets. |
 
 Each suite starts its application from its launcher tile or over SSH (see Settings and limits) and needs nothing else
 from the target than the VNC port once the application is on the screen.
