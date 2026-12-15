@@ -17,7 +17,7 @@ OculiX's own `vnc.click(...)` (the pointer jumps to its target) and not with the
 `ON_VNC_PASSWORD` from the environment only, and use port 5901. A new test starts from the template.
 
 The OculiX build they were written and run with is QTB-11, a development build of OculiX 5.0.0 whose jar is
-complete (the TigerVNC client is inside). It is on this repository's [releases page](https://github.com/davidyoung8196504567-sudo/OpticNerve/releases/tag/qtb-11),
+complete (the TigerVNC client is inside); its source is the [`qtb-11` branch](https://github.com/davidyoung8196504567-sudo/Oculix/tree/qtb-11) of David Young's OculiX fork. It is on this repository's [releases page](https://github.com/davidyoung8196504567-sudo/OpticNerve/releases/tag/qtb-11),
 for Windows, Linux and macOS, with its checksums:
 
 ```
