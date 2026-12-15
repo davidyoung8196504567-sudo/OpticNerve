@@ -6,7 +6,8 @@
 #   sh host/qemu/tunnel.sh        start (background)
 #   sh host/qemu/tunnel.sh stop
 #
-# ON_QEMU_HOST is the Linux host running the guest: VMUbuntu24 (10.30.1.104, the default) or UBUNTU24 (10.30.1.132).
+# ON_QEMU_HOST is the Linux host running the guest, which must run an SSH server (no default since 2026-12-15: our
+# hosts VMUbuntu24 and UBUNTU24 are gone, and tester runs no SSH server, so there use its VNC relay, QEMU_BRINGUP.md step 9).
 # ON_GUEST is the guest's address there (default 192.168.122.146), ON_UBUNTU_PASSWORD the tester login on that host;
 # all three from the environment or the settings file (host/tools/on_env.sh). The forwards listen on 127.0.0.2 only.
 D=$(cd "$(dirname "$0")/../tools" && pwd)
@@ -17,7 +18,8 @@ if [ "$1" = stop ]; then
     exit 0
 fi
 G=${ON_GUEST:-192.168.122.146}
-Q=${ON_QEMU_HOST:-10.30.1.104}
+Q=$ON_QEMU_HOST
+[ -n "$Q" ] || { echo "tunnel.sh: set ON_QEMU_HOST, the Linux host running the guest" >&2; exit 1; }
 ON_LOGIN_PASSWORD="$ON_UBUNTU_PASSWORD" SSH_ASKPASS="$D/pi_askpass.sh" SSH_ASKPASS_REQUIRE=force DISPLAY=x \
     ssh -f -N -o PubkeyAuthentication=no -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 \
     -L 127.0.0.2:22:$G:22 -L 127.0.0.2:5901:$G:5901 tester@$Q < /dev/null \

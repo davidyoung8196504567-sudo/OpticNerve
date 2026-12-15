@@ -80,7 +80,7 @@ processes and the core dumps during a test run, and `host/demo/run_watched.sh` s
 | `docs/codelab/` | The codelab, master copy ([open it](docs/codelab/opticnerve-oculix-qnx.md)), and the Claude Code handoff file |
 | `host/tools/` | Deploy script, a VNC snapshot tool and a VNC input tool (Python) |
 | `host/poc/` | The PoC demo's commands on a Linux tester, with desktop shortcuts: the OculiX IDE, its VNC viewer, SSH to the Pi, the demo panel, a test run without the IDE, and installing the agent on the target ([list](host/poc/README.md)) |
-| `host/qemu/` | The QEMU target: launch script, a 1920 x 1080 virtual display for Screen, and a tunnel to reach the guest ([bring-up](docs/QEMU_BRINGUP.md)) |
+| `host/qemu/` | The QEMU target: launch script, a 1920 x 1080 virtual display for Screen, and a tunnel to reach the guest ([one-page start](docs/QEMU_QUICKSTART.md), [full bring-up](docs/QEMU_BRINGUP.md)) |
 | `tests/regression/` | The [regression tests](tests/regression/README.md) to run after a change: `python -m pytest` (host only), `--pi` (also the target) |
 | `host/tests/`, `host/spikes/` | Network robustness tests; OculiX probes for reading and for input |
 | `sdp/` | The pinned QNX SDP baseline and the script that checks a build host against it |
@@ -92,7 +92,7 @@ processes and the core dumps during a test run, and `host/demo/run_watched.sh` s
 |---|---|---|
 | Building | QNX SDP 8.0.5 from the QNX Software Center (the free QNX Everywhere licence), with `qcc`; the exact package list is `sdp/packages.lock` | Windows 11 (baseline SDP-BL-007) and Ubuntu 24.04 (SDP-BL-010): the same sources give byte-identical binaries on both |
 | The target | Raspberry Pi 5 with the QNX 8.0 quick-start image (package `quickstart.rpi5` 0.5.0.00050, image 20260902), on the network, with its `qnxuser` login | Pi 5, image as shipped |
-| Or a QEMU target | The QNX 8.0 QEMU quick-start image (package `quickstart.qemu` 0.5.0.00050) on an Ubuntu 24.04 host with QEMU; see [QEMU bring-up](docs/QEMU_BRINGUP.md) | QEMU 8.2.2 on Ubuntu 24.04, emulated CPU |
+| Or a QEMU target | The QNX 8.0 QEMU quick-start image (package `quickstart.qemu` 0.5.0.00050) on an Ubuntu 24.04 host with QEMU; see [Try it on QEMU](docs/QEMU_QUICKSTART.md), one page | QEMU 8.2.2 on Ubuntu 24.04, under KVM on `tester` |
 | Host tools | Python 3 with `cryptography` and `Pillow`; `ssh`, `scp` and `bash` | Python 3.14 on Windows (Git Bash) |
 | OculiX | [QTB-11](https://github.com/davidyoung8196504567-sudo/OpticNerve/releases/tag/qtb-11), the development build of OculiX 5.0.0 the demo and the codelab use: one complete jar per system (API or IDE) with the TigerVNC client inside, alone on the classpath; Java 17 or newer. The OculiX 4.0.0 release works too, with `tigervnc-java-oculix` 2.0.4 first on the classpath (configuration ON-VNC-1, below) | Temurin 25.0.4+7 |
 
@@ -116,7 +116,7 @@ processes and the core dumps during a test run, and `host/demo/run_watched.sh` s
 
    The results are `agent/build/<arch>/opticnerve` (the agent and its subcommands) and `agent/build/<arch>/core_test`.
    Everything builds with `-std=c11 -Wall -Wextra -Werror`. The aarch64le build runs on the Pi 5; the x86_64 build
-   runs on the QEMU target, where DemoTest passes as on the Pi ([QEMU bring-up](docs/QEMU_BRINGUP.md), step 10).
+   runs on the QEMU target, where DemoTest passes as on the Pi ([Try it on QEMU](docs/QEMU_QUICKSTART.md); the record: [QEMU bring-up](docs/QEMU_BRINGUP.md), step 10).
 
 4. Run the core tests on the target (they need no display): copy `agent/build/aarch64le/core_test` to the Pi and run
    it. It prints one line per failed check and a total (`345 checks, 0 failed`). The core has no QNX header, so the

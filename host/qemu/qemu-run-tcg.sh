@@ -21,7 +21,7 @@
 #   QEMU_ACCEL=kvm QEMU_GL=1 setsid nohup ./qemu-run-tcg.sh > ... &        under KVM, with the OpenGL Screen
 #   QEMU_ACCEL=kvm QEMU_GL=1 LIBGL_ALWAYS_SOFTWARE=0 setsid nohup ...      the same, rendered on the host's GPU
 #   kill $(cat qemu-quickstart-20260902/qemu/output/qemu.pid)          stop
-W=/home/tester/opticnerve-work
+W=${ON_QEMU_WORK:-$HOME/opticnerve-work}   # the folder holding qemu-quickstart-20260902/ (tester's: /home/tester/opticnerve-work)
 cd $W/qemu-quickstart-20260902/qemu || exit 1
 # The desktop's display, as its gnome-shell has it (:0 or :1, depending on the boot)
 D=$(tr '\0' '\n' < /proc/$(pgrep -u "$USER" -x gnome-shell | head -1)/environ 2>/dev/null | sed -n 's/^DISPLAY=//p')

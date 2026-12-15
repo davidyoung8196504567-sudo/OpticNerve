@@ -1,5 +1,8 @@
 # QEMU target bring-up on UBUNTU24
 
+**To try OpticNerve on QEMU, start with the one-page [QEMU_QUICKSTART.md](QEMU_QUICKSTART.md).** This page is the full
+record of how our QEMU hosts were set up, including the ones since retired.
+
 How the QNX 8.0 QEMU target was brought up on UBUNTU24, step by step, as it was done on 2026-11-20. The aim is to run
 the x86_64 build of the OpticNerve agent on a target that needs no board. Each step says what to run, how to check
 it, and how to undo it. Every change is also recorded in [CONFIG_MANAGEMENT.md](CONFIG_MANAGEMENT.md) (row "QEMU
@@ -7,7 +10,7 @@ host: UBUNTU24").
 
 **The QEMU target runs on the host `tester` (10.30.1.131) since 2026-12-13: [The same on tester](#the-same-on-tester),
 at the end.** VMUbuntu24 is deleted (David, 2026-12-13); what this page says about it stays as the record of how it was
-set up. `host/qemu/tunnel.sh` still defaults to VMUbuntu24's address: give `ON_QEMU_HOST=10.30.1.131`.
+set up. `host/qemu/tunnel.sh` needs `ON_QEMU_HOST`, a host with an SSH server.
 
 **UBUNTU24 is retired as a QEMU host (David, 2026-11-27).** The QEMU target then ran on VMUbuntu24 only ("The same
 on VMUbuntu24" and "The image's OpenGL Screen on VMUbuntu24" below). Steps 1 to 10 stay as the record of how it was
