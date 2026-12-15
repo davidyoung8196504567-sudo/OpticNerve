@@ -45,3 +45,21 @@ def test_codelab_copy_is_the_master():
     if r.returncode == 2:
         pytest.skip(r.stdout.strip())
     assert r.returncode == 0, f"{r.stdout.strip()}: run python host/tools/codelab_sync.py, then commit and push there"
+
+
+def test_codelab_images():
+    """Every picture the master shows is a file beside it (shown by a bare name, as qnx/codelabs keeps them), a real PNG,
+    JPEG or GIF of at most 1 MB, with alt text; and no image beside it goes unshown."""
+    text = MASTER.read_text(encoding="utf-8")
+    shown = re.findall(r"!\[([^\]]*)\]\(([^)\s]+)\)", text)
+    assert shown, "the codelab shows no images"
+    magic = {".png": b"\x89PNG", ".jpg": b"\xff\xd8\xff", ".gif": b"GIF8"}
+    for alt, name in shown:
+        assert re.fullmatch(r"[\w.-]+\.(png|jpg|gif)", name), f"{name}: not a bare image name beside the codelab"
+        assert alt.strip(), f"{name}: no alt text"
+        f = MASTER.parent / name
+        assert f.is_file(), f"{name}: not in {MASTER.parent}"
+        data = f.read_bytes()
+        assert data.startswith(magic[f.suffix]) and len(data) <= 1 << 20, f"{name}: {len(data)} bytes"
+    files = {p.name for p in MASTER.parent.iterdir() if p.suffix in (".png", ".jpg", ".gif")}
+    assert files == {n for _, n in shown}, f"beside the codelab but not shown: {files - {n for _, n in shown}}"
