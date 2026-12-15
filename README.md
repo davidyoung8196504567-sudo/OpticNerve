@@ -118,6 +118,10 @@ processes and the core dumps during a test run, and `host/demo/run_watched.sh` s
    Everything builds with `-std=c11 -Wall -Wextra -Werror`. The aarch64le build runs on the Pi 5; the x86_64 build
    runs on the QEMU target, where DemoTest passes as on the Pi ([Try it on QEMU](docs/QEMU_QUICKSTART.md); the record: [QEMU bring-up](docs/QEMU_BRINGUP.md), step 10).
 
+   Without the SDP (it has no macOS version), the Pi 5 programs are prebuilt on the release
+   [agent-0.1.1](https://github.com/davidyoung8196504567-sudo/OpticNerve/releases/tag/agent-0.1.1): unpacked in the
+   repository's folder, they give the same `agent/build/aarch64le/` and `dvfs/build/aarch64le/`.
+
 4. Run the core tests on the target (they need no display): copy `agent/build/aarch64le/core_test` to the Pi and run
    it. It prints one line per failed check and a total (`345 checks, 0 failed`). The core has no QNX header, so the
    same tests also build and run on a desktop with any C11 compiler (checked with `cc` on macOS), from the
