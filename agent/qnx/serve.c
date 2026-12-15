@@ -38,8 +38,9 @@
 #include "mouse.h"
 #include <pthread.h>
 #include <sys/procmgr.h>
+#include <sys/slog2.h>
 
-#define ON_VERSION "0.1.0"
+#define ON_VERSION "0.1.1"
 #define PULSE_TIMER (_PULSE_CODE_MINAVAIL + 0)
 #define PULSE_SCREEN (_PULSE_CODE_MINAVAIL + 1)
 #define PULSE_TERM (_PULSE_CODE_MINAVAIL + 2)
@@ -680,6 +681,20 @@ static int read_password(const char *path, uint8_t pw[8])
 	return ok;
 }
 
+/* One line in the system log at each start, so that an agent left on a target is noticed (docs/SECURITY.md): it is a
+ * lab test tool, not for a production image. A failed registration with slogger2 only loses the line. */
+static void installed_notice(int port)
+{
+	slog2_buffer_set_config_t cfg = { .num_buffers = 1, .buffer_set_name = "opticnerve", .verbosity_level = SLOG2_INFO };
+	cfg.buffer_config[0].buffer_name = "agent";
+	cfg.buffer_config[0].num_pages = 1;
+	slog2_buffer_t buf;
+	if (slog2_register(&cfg, &buf, 0) != 0)
+		return;
+	slog2f(buf, 0, SLOG2_WARNING, "OpticNerve test agent %s is running as root and serving VNC on port %d. It is a lab "
+		"test tool: remove it before release (opticnerve_deploy.py undo); see docs/SECURITY.md", ON_VERSION, port);
+}
+
 int serve_main(int argc, char **argv)
 {
 	int display_no = 1, port = 5901, holdoff_ms = 33, foreground = 0, pointer = 1, chord = 1;
@@ -787,6 +802,7 @@ int serve_main(int argc, char **argv)
 		snprintf(limit, sizeof(limit), "%ld s", login_s);
 	fprintf(stderr, "opticnerve %s: display %d (%dx%d), port %d, login limit %s, pid %d\n", ON_VERSION, display_no,
 		dsize[0], dsize[1], port, limit, (int)getpid());
+	installed_notice(port);
 	while (!quit) {
 		dispatch_context_t *r = dispatch_block(ctp);
 		if (r) {

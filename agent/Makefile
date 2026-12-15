@@ -22,7 +22,7 @@ build/%/core_test: tests/core_test.c $(CORE) core/on_core.h core/on_des.h core/o
 build/%/opticnerve: qnx/main.c qnx/serve.c qnx/device.c qnx/cli.c qnx/mouse.c qnx/device.h qnx/on_dev.h qnx/mouse.h $(CORE) core/on_core.h core/on_des.h core/on_mouse.h
 	mkdir -p $(dir $@)
 	$(QCC) -Vgcc_nto$* $(CFLAGS) -o $@ qnx/main.c qnx/serve.c qnx/device.c qnx/cli.c qnx/mouse.c $(CORE) \
-		-Wl,-Bstatic -lhiddi -Wl,-Bdynamic -lscreen -lsocket
+		-Wl,-Bstatic -lhiddi -Wl,-Bdynamic -lscreen -lsocket -lslog2
 
 build/%/demo_panel: demo/demo_panel.c $(PANEL)
 	mkdir -p $(dir $@)

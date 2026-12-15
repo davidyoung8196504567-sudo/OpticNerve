@@ -310,7 +310,10 @@ settings are in [Configuration management](docs/CONFIG_MANAGEMENT.md)). `--dry` 
   plugged in while the agent holds one stays with the system until the next hold. If the agent ever stops answering
   while it holds the mouse, it ends itself and the mouse is the system's again; `slay -9 opticnerve` does the same by
   hand.
-- **Not addressed:** QNX security policies; encryption (VNC authentication is not meant for untrusted networks).
+- **A lab tool:** OpticNerve goes on a test target and comes off again (`undo`); it is not for a production image. What
+  it exposes while installed, how to use it safely and how to check a target is clean: [docs/SECURITY.md](docs/SECURITY.md).
+  Not addressed: QNX security policies; encryption (VNC authentication is not meant for untrusted networks). Each start
+  writes a warning to the system log that the agent is installed.
 - **Not included:** boot images (the agent is deployed onto the quick-start image as it is shipped).
 
 ## Future work
