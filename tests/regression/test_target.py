@@ -333,6 +333,10 @@ POST_STARTUP_BLOCKS = (
     ("# NVMe SSD on the PCIe slot (2026-12-02).", "fi"),
     ("# OpticNerve backup card (2026-12-02):",
      "[ -f /data/opticnerve/backup/w7_backup_loop.sh ] && sh /data/opticnerve/backup/w7_backup_loop.sh >/dev/null 2>&1 &"),
+    ("# Claude fleet peer at boot (David, 2026-12-13;",
+     "(i=0; while [ ! -x /data/home/qnxuser/bin/claude-rc.sh ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done; "
+     "[ -x /data/home/qnxuser/bin/claude-rc.sh ] && su qnxuser -c /data/home/qnxuser/bin/claude-rc.sh) "
+     "< /dev/null > /dev/null 2>&1 &"),
 )
 
 
