@@ -84,7 +84,8 @@ what it cannot learn from pixels alone.
 
 ## Build
 
-1. Install the SDP and set its environment (`qnxsdp-env.bat` on Windows, `source qnxsdp-env.sh` on Linux), so that
+1. Install the SDP and set its environment (`source qnxsdp-env.sh` in Git Bash on Windows or on Linux;
+   `qnxsdp-env.bat` in a Windows command prompt), so that
    `QNX_HOST` and `QNX_TARGET` are set and `qcc` and `make` are on `PATH`.
 2. Check the installation against the pinned baseline (optional, but it tells you the build host matches ours):
 
